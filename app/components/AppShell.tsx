@@ -15,6 +15,7 @@ import {
   Database,
   ChevronDown,
   Wrench,
+  Activity,
 } from "lucide-react";
 import {
   InstanceProvider,
@@ -41,6 +42,7 @@ const ventasNavItems: NavItem[] = [
 ];
 
 const tailNavItems: NavItem[] = [
+  { name: "Integraciones HERMES", href: "/integraciones/hermes", icon: Activity },
   { name: "Transferencias", href: "/transferencias", icon: ArrowRightLeft },
 ];
 
@@ -53,11 +55,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isDesktopCollapsed, setIsDesktopCollapsed] = useState(false);
-  const isLoginPage = pathname === "/login";
-
-  if (isLoginPage) {
-    return <>{children}</>;
-  }
 
   const pageTitle =
     pathname === "/"
@@ -66,6 +63,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         ? "Herramientas BC"
         : pathname.startsWith("/ventas")
           ? "Diagnostico Integracion Dynamics"
+        : pathname.startsWith("/integraciones/hermes")
+          ? "Control operativo HERMES"
         : pathname.startsWith("/transferencias")
           ? "Gestion de Transferencias"
           : pathname.startsWith("/advanced/jobs")

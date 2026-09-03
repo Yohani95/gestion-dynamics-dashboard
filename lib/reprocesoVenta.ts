@@ -1,4 +1,4 @@
-import { getPool, sql } from "@/lib/db";
+import { getPool, sql, executeProcedure } from "@/lib/db";
 import { insertAdvancedAuditSafe } from "@/lib/advancedControl";
 import { normalizeRut, normalizeTipoFolio } from "@/lib/reprocesoMasivoExcel";
 
@@ -148,15 +148,19 @@ export async function ejecutarReprocesoUno(
   }
 
   try {
-    const req = pool.request();
-    req.input("Cod_Empresa", sql.UniqueIdentifier, codEmpresa);
-    req.input("Fecha", sql.Date, new Date(fecha));
-    req.input("Posicion", sql.Int, 1);
-    req.input("Procesos", sql.Int, 1);
-    req.input("Id_Documento", sql.UniqueIdentifier, idDocumento);
-    req.output("Status", sql.Int);
-
-    const result = (await req.execute("dbo.Ges_EnviaVenta_Dyn_optimizado")) as {
+    const result = (await executeProcedure(
+      pool,
+      "dbo.Ges_EnviaVenta_Dyn_optimizado",
+      (req) => {
+        req.input("Cod_Empresa", sql.UniqueIdentifier, codEmpresa);
+        req.input("Fecha", sql.Date, new Date(fecha));
+        req.input("Posicion", sql.Int, 1);
+        req.input("Procesos", sql.Int, 1);
+        req.input("Id_Documento", sql.UniqueIdentifier, idDocumento);
+        req.output("Status", sql.Int);
+      },
+      "@Cod_Empresa = @Cod_Empresa, @Fecha = @Fecha, @Posicion = @Posicion, @Procesos = @Procesos, @Id_Documento = @Id_Documento, @Status = @Status OUTPUT",
+    )) as {
       output?: { Status?: number };
       returnValue?: number;
     };

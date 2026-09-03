@@ -59,13 +59,101 @@ function buildItemFromDetalle(row: DetalleRow): FolderItemDetalle {
   };
 }
 
-/** El SP Ges_Ele_XmlEnvioSII_Folder omite líneas FLETE y deja JSON inválido (ItemDetalle vacío). */
+/**
+ * El SP Ges_Ele_XmlEnvioSII_Folder omite líneas FLETE y deja JSON inválido:
+ *   "ItemDetalle":
+ *   ],
+ * (falta el "[").
+ */
 function repairMalformedItemDetalle(raw: string): string {
-  return raw.replace(/"ItemDetalle"\s*:\s*\n\s*\],/g, '"ItemDetalle": [],');
+  return raw.replace(/"ItemDetalle"\s*:\s*\](\s*[,}])/g, '"ItemDetalle": []$1');
+}
+
+/**
+ * Si el JSON sigue inválido (p. ej. comillas sin escapar en descripciones),
+ * reemplaza todo el valor de ItemDetalle por [] para poder rellenarlo desde BD.
+ */
+function forceEmptyItemDetalle(raw: string): string | null {
+  const keyMatch = raw.match(/"ItemDetalle"\s*:/);
+  if (!keyMatch || keyMatch.index === undefined) return null;
+
+  const valueStart = keyMatch.index + keyMatch[0].length;
+  const rest = raw.slice(valueStart);
+  const trimmed = rest.match(/^\s*/)?.[0] ?? "";
+  const afterWs = rest.slice(trimmed.length);
+
+  let endInRest: number;
+  if (afterWs.startsWith("[")) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    endInRest = -1;
+    for (let i = 0; i < afterWs.length; i++) {
+      const ch = afterWs[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === "[") depth++;
+      else if (ch === "]") {
+        depth--;
+        if (depth === 0) {
+          endInRest = trimmed.length + i + 1;
+          break;
+        }
+      }
+    }
+    if (endInRest < 0) {
+      // Comillas rotas: cortar hasta la siguiente clave conocida del payload Folder
+      return nukeItemDetalleBySiblingKey(raw);
+    }
+  } else {
+    const close = afterWs.indexOf("]");
+    if (close < 0) return nukeItemDetalleBySiblingKey(raw);
+    endInRest = trimmed.length + close + 1;
+  }
+
+  return raw.slice(0, valueStart) + " []" + raw.slice(valueStart + endInRest);
+}
+
+/** Último recurso: reemplaza ItemDetalle hasta Totales/Referencia/etc. */
+function nukeItemDetalleBySiblingKey(raw: string): string | null {
+  const re =
+    /"ItemDetalle"\s*:\s*[\s\S]*?(?=,\s*"(?:Totales|DscRcgGlobal|Referencia|IdDoc|Encabezado)"|\s*}$)/;
+  if (!re.test(raw)) return null;
+  return raw.replace(re, '"ItemDetalle": []');
+}
+
+function normalizeFolderRaw(raw: string): string {
+  let s = raw.trim();
+  if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);
+  // Algunos SP devuelven el JSON como string JSON-encoded
+  if (s.startsWith('"') && s.endsWith('"')) {
+    try {
+      const inner = JSON.parse(s);
+      if (typeof inner === "string") s = inner;
+    } catch {
+      /* ignore */
+    }
+  }
+  return s;
 }
 
 function parseFolderPayload(raw: string): Record<string, unknown> | null {
-  const attempts = [raw, repairMalformedItemDetalle(raw)];
+  const normalized = normalizeFolderRaw(raw);
+  const attempts = [
+    normalized,
+    repairMalformedItemDetalle(normalized),
+    forceEmptyItemDetalle(normalized),
+    nukeItemDetalleBySiblingKey(normalized),
+  ].filter((v): v is string => typeof v === "string");
+
   for (const candidate of attempts) {
     try {
       const parsed = JSON.parse(candidate) as Record<string, unknown>;
@@ -141,11 +229,15 @@ export async function prepareFolderJsonPayload(
   let payload = parseFolderPayload(jsonEnvioSII);
 
   if (!payload) {
+    const snippetMatch = jsonEnvioSII.match(/"ItemDetalle"[\s\S]{0,250}/);
     return {
       ok: false,
       error:
         "El JSON de Folder devuelto por Ges_Ele_XmlEnvioSII_Folder es inválido (ItemDetalle mal formado).",
-      debug: jsonEnvioSII.slice(0, 600),
+      debug: {
+        itemDetalleSnippet: snippetMatch?.[0] ?? null,
+        rawPrefix: jsonEnvioSII.slice(0, 600),
+      },
     };
   }
 

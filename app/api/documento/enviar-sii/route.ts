@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getPool, sql } from "@/lib/db";
+import { getPool, sql, executeProcedure, prefixSqlBatch } from "@/lib/db";
 import { getAdminSessionFromRequest } from "@/lib/auth";
 import { insertAdvancedAuditSafe } from "@/lib/advancedControl";
 import { prepareFolderJsonPayload } from "@/lib/folderJsonRepair";
@@ -174,11 +174,11 @@ async function markDocumentoTimbrado(pool: Awaited<ReturnType<typeof getPool>>, 
   await pool
     .request()
     .input("IdDocumento", sql.UniqueIdentifier, documentId)
-    .query(`
+    .query(prefixSqlBatch(`
       UPDATE dbo.Ges_EleDocSii
       SET Estado = 2
       WHERE Id_Documento = @IdDocumento;
-    `);
+    `));
 
   const statusResult = await pool
     .request()
@@ -293,12 +293,16 @@ async function procesarEnvioFolderUno(
     };
   }
 
-  const spResult = await pool
-    .request()
-    .input("Tipo_Docto", sql.VarChar(10), tipo)
-    .input("Id_Documento", sql.UniqueIdentifier, documentId)
-    .input("Status", sql.Int, 0)
-    .execute("Ges_Ele_XmlEnvioSII_Folder");
+  const spResult = await executeProcedure(
+    pool,
+    "Ges_Ele_XmlEnvioSII_Folder",
+    (req) => {
+      req.input("Tipo_Docto", sql.VarChar(10), tipo);
+      req.input("Id_Documento", sql.UniqueIdentifier, documentId);
+      req.input("Status", sql.Int, 0);
+    },
+    "@Tipo_Docto = @Tipo_Docto, @Id_Documento = @Id_Documento, @Status = @Status",
+  );
 
   const spRow = (spResult.recordset?.[0] ?? {}) as Record<string, unknown>;
   const jsonEnvioSII = (spRow.JsonEnvioSII ?? spRow.JSonEnvioSII) as string | undefined;

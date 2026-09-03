@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getPool, query, sql } from "@/lib/db";
+import { getPool, query, sql, executeProcedure } from "@/lib/db";
 import { getAdminSessionFromRequest } from "@/lib/auth";
 import { insertAdvancedAuditSafe } from "@/lib/advancedControl";
 import { resolveInstanceId } from "@/lib/instances";
@@ -122,14 +122,18 @@ export async function POST(request: NextRequest) {
 
   try {
     const pool = await getPool(instance);
-    const req = pool.request();
-    req.input("Cod_Empresa", sql.UniqueIdentifier, codEmpresa);
-    req.input("Fecha", sql.Date, new Date(fecha));
-    req.input("Posicion", sql.Int, 1);
-    req.input("Procesos", sql.Int, 1);
-    req.input("Documento", sql.VarChar(20), documento ?? "");
-
-    await req.execute("dbo.Ges_Registra_Venta__Dyn_optimizado");
+    await executeProcedure(
+      pool,
+      "dbo.Ges_Registra_Venta__Dyn_optimizado",
+      (req) => {
+        req.input("Cod_Empresa", sql.UniqueIdentifier, codEmpresa);
+        req.input("Fecha", sql.Date, new Date(fecha));
+        req.input("Posicion", sql.Int, 1);
+        req.input("Procesos", sql.Int, 1);
+        req.input("Documento", sql.VarChar(20), documento ?? "");
+      },
+      "@Cod_Empresa = @Cod_Empresa, @Fecha = @Fecha, @Posicion = @Posicion, @Procesos = @Procesos, @Documento = @Documento",
+    );
 
     const auditId = await insertAdvancedAuditSafe({
       instance,

@@ -1,6 +1,29 @@
 import sql from "mssql";
 import { getInstanceMeta, resolveInstanceId } from "@/lib/instances";
 
+/**
+ * Opciones de sesión exigidas por índices filtrados, vistas indexadas y SPs
+ * compilados con QUOTED_IDENTIFIER ON (común en Gestion / TheLine).
+ * Debe ir en el mismo batch que la consulta o EXEC (no en otra petición del pool).
+ */
+export const SQL_SESSION_PREFIX = `
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET NUMERIC_ROUNDABORT OFF;
+`.trim();
+
+export function prefixSqlBatch(sqlText: string): string {
+  const trimmed = sqlText.trimStart();
+  if (/^SET\s+QUOTED_IDENTIFIER\s+ON\b/i.test(trimmed)) {
+    return sqlText;
+  }
+  return `${SQL_SESSION_PREFIX}\n${sqlText}`;
+}
+
 /** SQL Server acepta "host,puerto" en cadenas de conexión; tedious/mssql requieren host y port por separado. */
 function parseServerHostAndPort(
   serverRaw: string,
@@ -46,6 +69,10 @@ const getConfig = (instance?: string): sql.config => {
       encrypt: process.env[`SQL_ENCRYPT${suffix}`] === "true",
       trustServerCertificate: true,
       enableArithAbort: true,
+      enableQuotedIdentifier: true,
+      enableAnsiNull: true,
+      enableAnsiPadding: true,
+      enableAnsiWarnings: true,
     },
   };
 };
@@ -81,8 +108,20 @@ export async function query<T = unknown[]>(
       else req.input(key, sql.NVarChar(50), String(value));
     }
   }
-  const result = await req.query(queryText);
+  const result = await req.query(prefixSqlBatch(queryText));
   return result.recordset as T;
+}
+
+/** Ejecuta un SP con SET options correctos en el mismo batch (evita error QUOTED_IDENTIFIER). */
+export async function executeProcedure(
+  pool: sql.ConnectionPool,
+  procedureName: string,
+  configure: (req: sql.Request) => void,
+  execArgs: string,
+): Promise<sql.IResult<unknown>> {
+  const req = pool.request();
+  configure(req);
+  return req.query(prefixSqlBatch(`EXEC ${procedureName} ${execArgs};`));
 }
 
 export { sql };

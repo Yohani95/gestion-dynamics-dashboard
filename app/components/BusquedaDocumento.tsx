@@ -349,9 +349,19 @@ export default function BusquedaDocumento({ numeroParaCargar, onNumeroCargado }:
 
       const mensaje = json.mensaje ?? json.data?.Mensaje ?? json.error ?? "Error al consultar estado.";
       const ok = json.ok === true;
+      const patchHint =
+        ok && json.folderJsonPatched && json.folderJsonPatchDetail
+          ? ` (${json.folderJsonPatchDetail})`
+          : "";
+      const debugHint =
+        !ok && json.debug?.itemDetalleSnippet
+          ? ` | Detalle SP: ${String(json.debug.itemDetalleSnippet).slice(0, 180)}`
+          : !ok && typeof json.debug === "string"
+            ? ` | Debug: ${json.debug.slice(0, 180)}`
+            : "";
       setAccionMsg({
         ok,
-        text: mensaje,
+        text: `${mensaje}${patchHint}${debugHint}`,
       });
 
       if (ok && data.numero) {
