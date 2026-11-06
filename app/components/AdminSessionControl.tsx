@@ -2,9 +2,10 @@
 
 import { Loader2, LogOut, ShieldCheck } from "lucide-react";
 import { useAdminSession } from "./AdminSessionContext";
+import AccountSettingsButton from "./AccountSettingsModal";
 
 export default function AdminSessionControl() {
-  const { loading, isAdmin, username, logout } = useAdminSession();
+  const { loading, authenticated, username, logout } = useAdminSession();
 
   if (loading) {
     return (
@@ -15,7 +16,7 @@ export default function AdminSessionControl() {
     );
   }
 
-  if (!isAdmin) {
+  if (!authenticated) {
     return null;
   }
 
@@ -26,6 +27,7 @@ export default function AdminSessionControl() {
         <span className="hidden md:inline">{username}</span>
         <span className="md:hidden">Sesion</span>
       </div>
+      <AccountSettingsButton />
       <button
         type="button"
         onClick={() => void logout()}

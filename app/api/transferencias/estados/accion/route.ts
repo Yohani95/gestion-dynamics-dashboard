@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
   const accion = body.accion;
   const actionName = `TRANSFER_${accion ?? "UNKNOWN"}`;
 
-  const adminSession = getAdminSessionFromRequest(request);
+  const adminSession = await getAdminSessionFromRequest(request);
   if (!adminSession) {
     const auditId = await insertAdvancedAuditSafe({
       instance,

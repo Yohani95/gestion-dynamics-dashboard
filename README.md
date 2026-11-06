@@ -24,26 +24,23 @@ Landing de consulta de documentos (BLE, FCV, NCV) para revisar estado en SII, en
    SQL_PASSWORD=tu_password
    ```
 
-3. Configura seguridad de acciones admin (V1):
+3. Configura autenticacion (usuarios y roles en SQL Server, BD `Gestion`):
 
    ```env
    AUTH_PROVIDER=local
    AUTH_SESSION_SECRET=un_secreto_largo_y_unico
-   ADMIN_USERS_JSON=[{"username":"admin1","passwordHash":"$2b$12$...","role":"ADMIN"}]
    ```
 
-   Para generar hash bcrypt:
+   Crea las tablas y usuarios con:
 
    ```bash
-   node -e "const b=require('bcryptjs'); b.hash('TuClaveSegura123!',12).then(console.log)"
+   node scripts/seed-dashboard-auth.cjs
    ```
 
-   Compatibilidad futura con Windows/IIS:
+   Quedan `Yohani95`, `marcia2026` y `raul2026` como ADMIN, e `ignacio` solo con Hermes.
+   En el header, el icono de cuenta sirve para cambiar la clave; un admin tambien gestiona usuarios y permisos.
 
-   ```env
-   # AUTH_PROVIDER=windows
-   # WINDOWS_ADMIN_USERS=DOMINIO\\usuario1,DOMINIO\\usuario2
-   ```
+   Compatibilidad futura con Windows/IIS: el usuario de dominio debe existir en `Ges_DashUsuario` con su rol.
 
 No subas `.env.local` al control de versiones.
 

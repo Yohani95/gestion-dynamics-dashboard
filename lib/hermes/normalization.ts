@@ -57,6 +57,27 @@ function normalizeDestination(raw: AnyRecord, policy: "eit" | "store" | "auto") 
   return { type: "unknown" as const, code: null };
 }
 
+function isNoStockStoreId(value: string | null | undefined) {
+  return (value ?? "").trim().toUpperCase() === "NO STOCK";
+}
+
+/** Detecta storeId "NO STOCK" (puede venir anidado en líneas del payload Hermes/MODDO). */
+export function hasNoStockSignal(order: NormalizedOrder | null | undefined): boolean {
+  if (!order) return false;
+  if (isNoStockStoreId(order.destination.code)) return true;
+  return jsonHasNoStock(order.rawJson);
+}
+
+function jsonHasNoStock(value: unknown, depth = 0): boolean {
+  if (value == null || depth > 8) return false;
+  if (Array.isArray(value)) return value.some((item) => jsonHasNoStock(item, depth + 1));
+  if (typeof value !== "object") return false;
+  const record = value as AnyRecord;
+  const storeId = textValue(pick(record, "storeId", "storeDeliveryId", "storeOriginId", "warehouseId"));
+  if (isNoStockStoreId(storeId)) return true;
+  return Object.values(record).some((item) => jsonHasNoStock(item, depth + 1));
+}
+
 export function normalizeOrder(
   payload: unknown,
   bannerCode: string,
@@ -92,4 +113,15 @@ export function normalizeOrder(
 export function sameLines(left: NormalizedOrder["lines"], right: NormalizedOrder["lines"]) {
   if (left.length !== right.length) return false;
   return left.every((line, index) => line.sku === right[index]?.sku && line.quantity === right[index]?.quantity);
+}
+
+/** Estados VTEX que no entran a la auditoría VTEX vs HERMES (canceled / payment pending). */
+export function isExcludedVtexAuditStatus(status: string | null | undefined) {
+  const value = (status ?? "").toLowerCase().replace(/\s+/g, "-");
+  if (!value) return false;
+  return (
+    value.includes("cancel") ||
+    value.includes("payment-pending") ||
+    value.includes("waiting-for-payment")
+  );
 }

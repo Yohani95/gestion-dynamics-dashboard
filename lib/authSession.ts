@@ -1,7 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { NextResponse } from "next/server";
-import type { AdminSession } from "@/lib/authTypes";
-import { AUTH_SESSION_COOKIE, AUTH_SESSION_TTL_SECONDS } from "@/lib/authTypes";
+import type { AdminSession, AuthenticatedUser } from "@/lib/authTypes";
+import {
+  AUTH_SESSION_COOKIE,
+  AUTH_SESSION_TTL_SECONDS,
+  resolvePermissions,
+} from "@/lib/authTypes";
 
 export { AUTH_SESSION_COOKIE, AUTH_SESSION_TTL_SECONDS } from "@/lib/authTypes";
 
@@ -32,6 +36,13 @@ function encodeSession(session: AdminSession) {
   return `${payload}.${signature}`;
 }
 
+function parsePermissions(value: unknown, role: string) {
+  const listed = Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string" && item.length > 0)
+    : [];
+  return resolvePermissions(role, listed);
+}
+
 export function decodeSessionToken(token: string): AdminSession | null {
   const [payload, signature] = token.split(".");
   if (!payload || !signature) return null;
@@ -41,6 +52,7 @@ export function decodeSessionToken(token: string): AdminSession | null {
     const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
       username?: unknown;
       role?: unknown;
+      permissions?: unknown;
       provider?: unknown;
       iat?: unknown;
       exp?: unknown;
@@ -48,7 +60,8 @@ export function decodeSessionToken(token: string): AdminSession | null {
 
     if (
       typeof parsed.username !== "string" ||
-      parsed.role !== "ADMIN" ||
+      typeof parsed.role !== "string" ||
+      parsed.role.trim().length === 0 ||
       (parsed.provider !== "local" && parsed.provider !== "windows") ||
       typeof parsed.iat !== "number" ||
       typeof parsed.exp !== "number"
@@ -59,10 +72,12 @@ export function decodeSessionToken(token: string): AdminSession | null {
     const nowSeconds = Math.floor(Date.now() / 1000);
     if (parsed.exp <= nowSeconds) return null;
 
+    const role = parsed.role.trim();
     return {
       username: parsed.username,
-      role: parsed.role,
-      provider: parsed.provider as AdminSession["provider"],
+      role,
+      permissions: parsePermissions(parsed.permissions, role),
+      provider: parsed.provider,
       iat: parsed.iat,
       exp: parsed.exp,
     };
@@ -71,11 +86,12 @@ export function decodeSessionToken(token: string): AdminSession | null {
   }
 }
 
-export function createLocalAdminSession(username: string): AdminSession {
+export function createLocalAdminSession(user: AuthenticatedUser): AdminSession {
   const nowSeconds = Math.floor(Date.now() / 1000);
   return {
-    username,
-    role: "ADMIN",
+    username: user.username,
+    role: user.role,
+    permissions: resolvePermissions(user.role, user.permissions),
     provider: "local",
     iat: nowSeconds,
     exp: nowSeconds + AUTH_SESSION_TTL_SECONDS,

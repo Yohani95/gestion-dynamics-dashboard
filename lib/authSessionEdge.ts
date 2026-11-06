@@ -1,8 +1,9 @@
 import type { AdminSession } from "@/lib/authTypes";
+import { resolvePermissions } from "@/lib/authTypes";
 
 function base64UrlToString(value: string) {
   const padded = value + "=".repeat((4 - (value.length % 4)) % 4);
-  const base64 = padded.replace(/-/g, "+").replace(/_/g, "/");
+  const base64 = padded.replace(/-/g, "+").replace(/\//g, "_");
   const binary = atob(base64);
   const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
   return new TextDecoder().decode(bytes);
@@ -42,6 +43,13 @@ function timingSafeEqualStrings(left: string, right: string) {
   return mismatch === 0;
 }
 
+function parsePermissions(value: unknown, role: string) {
+  const listed = Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string" && item.length > 0)
+    : [];
+  return resolvePermissions(role, listed);
+}
+
 export async function verifySessionTokenEdge(
   token: string,
   secret: string,
@@ -56,6 +64,7 @@ export async function verifySessionTokenEdge(
     const parsed = JSON.parse(base64UrlToString(payload)) as {
       username?: unknown;
       role?: unknown;
+      permissions?: unknown;
       provider?: unknown;
       iat?: unknown;
       exp?: unknown;
@@ -63,7 +72,8 @@ export async function verifySessionTokenEdge(
 
     if (
       typeof parsed.username !== "string" ||
-      parsed.role !== "ADMIN" ||
+      typeof parsed.role !== "string" ||
+      parsed.role.trim().length === 0 ||
       (parsed.provider !== "local" && parsed.provider !== "windows") ||
       typeof parsed.iat !== "number" ||
       typeof parsed.exp !== "number"
@@ -74,10 +84,12 @@ export async function verifySessionTokenEdge(
     const nowSeconds = Math.floor(Date.now() / 1000);
     if (parsed.exp <= nowSeconds) return null;
 
+    const role = parsed.role.trim();
     return {
       username: parsed.username,
-      role: "ADMIN",
-      provider: parsed.provider as AdminSession["provider"],
+      role,
+      permissions: parsePermissions(parsed.permissions, role),
+      provider: parsed.provider,
       iat: parsed.iat,
       exp: parsed.exp,
     };

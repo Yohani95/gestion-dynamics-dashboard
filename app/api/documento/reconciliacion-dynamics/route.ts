@@ -146,7 +146,7 @@ export async function POST(request: NextRequest) {
   const instance = resolveInstanceId(request.headers.get("x-instance"));
   const actionName = "VENTA_RECONCILIAR_DYNAMICS";
 
-  const adminSession = getAdminSessionFromRequest(request);
+  const adminSession = await getAdminSessionFromRequest(request);
   if (!adminSession) {
     const auditId = await insertAdvancedAuditSafe({
       instance,

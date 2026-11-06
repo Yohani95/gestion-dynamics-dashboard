@@ -120,23 +120,22 @@ Todos respetan la cabecera `x-instance` (`default`, `andpac`, `tecnobuy`, `dwhde
 
 ### Variables de entorno para auth
 
+Los usuarios, roles y permisos viven en `Gestion` (`Ges_DashUsuario`, `Ges_DashRol`, `Ges_DashPermiso`).
+
 ```env
 AUTH_PROVIDER=local
 AUTH_SESSION_SECRET=CAMBIAR_ESTE_SECRETO_LARGO_Y_UNICO
-ADMIN_USERS_JSON=[{"username":"admin1","passwordHash":"$2b$12$...","role":"ADMIN"}]
 ```
 
-Generar hash bcrypt:
+1. Ejecutar `scripts/sql/Ges_DashAuth.sql`.
+2. Sembrar con `node scripts/seed-dashboard-auth.cjs` (`DASH_ADMIN_USER` / `DASH_ADMIN_PASSWORD` / `DASH_IGNACIO_PASSWORD`).
 
-```bash
-node -e "const b=require('bcryptjs'); b.hash('TuClaveSegura123!',12).then(console.log)"
-```
+`ADMIN_USERS_JSON` esta deprecado.
 
-Compatibilidad futura con Windows/IIS (no activa en V1):
+Compatibilidad futura con Windows/IIS: el usuario debe existir en `Ges_DashUsuario`.
 
 ```env
 # AUTH_PROVIDER=windows
-# WINDOWS_ADMIN_USERS=DOMINIO\\usuario1,DOMINIO\\usuario2,DOMINIO\\usuario3
 ```
 
 ## Instancias y alcance

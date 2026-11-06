@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSessionFromRequest } from "@/lib/auth";
+import { getAdminSessionFromRequest, hasPermission, PERMISSION } from "@/lib/auth";
 import { insertAdvancedAuditSafe } from "@/lib/advancedControl";
 import { fetchHermesDashboard } from "@/lib/hermes/providers";
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ runId: string }> }) {
   const { runId } = await params;
-  const session = getAdminSessionFromRequest(request);
+  const session = await getAdminSessionFromRequest(request);
   const instance = request.headers.get("x-instance") || "default";
-  if (!session || session.role !== "ADMIN") {
-    await insertAdvancedAuditSafe({ instance, userApp: session?.username, action: "RETRY", targetType: "HERMES", targetName: runId, result: "DENIED", detail: "Sesión ADMIN requerida." });
-    return NextResponse.json({ error: "Sesión ADMIN requerida." }, { status: 403 });
+  if (!session || !hasPermission(session, PERMISSION.HERMES_OPERATE)) {
+    await insertAdvancedAuditSafe({ instance, userApp: session?.username, action: "RETRY", targetType: "HERMES", targetName: runId, result: "DENIED", detail: "Se requiere permiso hermes.operate." });
+    return NextResponse.json({ error: "No tienes permiso para reintentar ejecuciones HERMES." }, { status: 403 });
   }
   try {
     const result = await fetchHermesDashboard(`/api/v1/integrations/runs/${encodeURIComponent(runId)}/retry`, { method: "POST", body: "{}" });

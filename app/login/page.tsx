@@ -6,15 +6,31 @@ import { motion } from "framer-motion";
 import { KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { AdminSessionProvider, useAdminSession } from "../components/AdminSessionContext";
 
+type StoredPasswordCredential = Credential & {
+  id: string;
+  password?: string;
+};
+
+type PasswordCredentialCtor = new (data: {
+  id: string;
+  password: string;
+  name: string;
+}) => Credential;
+
+function passwordCredentialCtor() {
+  return (window as Window & { PasswordCredential?: PasswordCredentialCtor }).PasswordCredential;
+}
+
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { loading, authenticated, provider, error, login } = useAdminSession();
+  const { loading, authenticated, provider, error, login, defaultPath } = useAdminSession();
   const [form, setForm] = useState({ username: "", password: "" });
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const redirectTo = searchParams.get("redirect") || "/";
+  const redirectParam = searchParams.get("redirect");
+  const redirectTo = redirectParam || defaultPath || "/";
 
   useEffect(() => {
     if (!loading && authenticated) {
@@ -22,19 +38,69 @@ function LoginForm() {
     }
   }, [authenticated, loading, redirectTo, router]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    const restoreSavedPassword = async () => {
+      if (!navigator.credentials?.get) return;
+
+      try {
+        const saved = await navigator.credentials.get({
+          password: true,
+          mediation: "silent",
+        } as CredentialRequestOptions);
+        if (cancelled || !saved || saved.type !== "password") return;
+
+        const credential = saved as StoredPasswordCredential;
+        setForm({
+          username: credential.id,
+          password: credential.password ?? "",
+        });
+      } catch {
+        // El navegador no tiene una clave guardada para este sitio.
+      }
+    };
+
+    void restoreSavedPassword();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const rememberPassword = async (username: string, password: string) => {
+    const PasswordCredential = passwordCredentialCtor();
+    if (!PasswordCredential || !navigator.credentials?.store) return;
+
+    try {
+      const credential = new PasswordCredential({
+        id: username,
+        password,
+        name: username,
+      });
+      await navigator.credentials.store(credential);
+    } catch {
+      // El usuario puede rechazar guardar la clave.
+    }
+  };
+
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const username = String(data.get("username") ?? "").trim();
+    const password = String(data.get("password") ?? "");
+    setForm({ username, password });
     setFormError(null);
     setSubmitting(true);
 
     try {
-      const result = await login(form.username, form.password);
+      const result = await login(username, password);
       if (!result.success) {
         setFormError(result.error ?? "No fue posible iniciar sesion.");
         return;
       }
 
-      router.replace(redirectTo);
+      await rememberPassword(username, password);
+      router.replace(redirectParam || result.defaultPath || defaultPath || "/");
     } finally {
       setSubmitting(false);
     }
@@ -93,7 +159,7 @@ function LoginForm() {
           Ingresa tus credenciales para acceder al panel de gestion Dynamics.
         </p>
 
-        <form className="space-y-4" onSubmit={onSubmit}>
+        <form className="space-y-4" method="post" onSubmit={onSubmit}>
           <div>
             <label
               htmlFor="username"
@@ -103,6 +169,7 @@ function LoginForm() {
             </label>
             <input
               id="username"
+              name="username"
               type="text"
               value={form.username}
               onChange={(event) =>
@@ -123,6 +190,7 @@ function LoginForm() {
             </label>
             <input
               id="password"
+              name="password"
               type="password"
               value={form.password}
               onChange={(event) =>

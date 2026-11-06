@@ -4,6 +4,7 @@ import { getAdminSessionFromRequest } from "@/lib/auth";
 import { insertAdvancedAuditSafe } from "@/lib/advancedControl";
 import { prepareFolderJsonPayload } from "@/lib/folderJsonRepair";
 import { getInstanceMeta, resolveInstanceId, type InstanceId } from "@/lib/instances";
+import { isLatinBrandsEmpresa } from "@/lib/empresaLatinBrands";
 
 type FolderResponseBody = {
   Mensaje?: string;
@@ -132,6 +133,10 @@ function resolveFolderEmpresaId(descripcion: string, instanceId: InstanceId): st
   const normalized = desc.replace(/[^A-Z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
   const suffix = getInstanceMeta(instanceId).envSuffix;
 
+  // LatinBrands convive con Salty en andpac; debe resolverse antes del match SALTY.
+  if (isLatinBrandsEmpresa(desc)) {
+    return readFolderEmpresaIdByAlias("latinbrands", "139");
+  }
   if (desc.includes("ANDPAC") || normalized.includes("SALTY CO") || normalized.includes("SALTY")) {
     return readFolderEmpresaIdFromEnv("_andpac") ?? "326";
   }
@@ -442,7 +447,7 @@ export async function POST(request: NextRequest) {
   }
 
   const authTargetName = String(body?.numero ?? "").trim() || "BULK";
-  const adminSession = getAdminSessionFromRequest(request);
+  const adminSession = await getAdminSessionFromRequest(request);
   if (!adminSession) {
     const auditId = await insertAdvancedAuditSafe({
       instance,

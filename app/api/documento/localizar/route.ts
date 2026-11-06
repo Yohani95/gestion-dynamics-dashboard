@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
   }
 
   const authTargetName = body.numero?.trim() || body.codEmpresa?.trim() || "UNKNOWN";
-  const adminSession = getAdminSessionFromRequest(request);
+  const adminSession = await getAdminSessionFromRequest(request);
   if (!adminSession) {
     const auditId = await insertAdvancedAuditSafe({
       instance,

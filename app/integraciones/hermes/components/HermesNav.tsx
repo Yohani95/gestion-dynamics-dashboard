@@ -8,6 +8,7 @@ const items = [
   ["Pedidos", "/integraciones/hermes/pedidos"],
   ["Catálogo", "/integraciones/hermes/catalogo"],
   ["Ejecuciones", "/integraciones/hermes/ejecuciones"],
+  ["Pickeo", "/integraciones/hermes/pickeo"],
 ];
 
 export default function HermesNav() {

@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const session = createLocalAdminSession(user.username);
+    const session = createLocalAdminSession(user);
     const response = NextResponse.json({
       success: true,
       ...toPublicSession(session),
@@ -68,4 +68,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

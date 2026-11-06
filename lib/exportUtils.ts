@@ -47,13 +47,45 @@ export function downloadCsv(filename: string, csv: string): void {
 }
 
 /**
- * Exporta a Excel (.xlsx) en formato tipo tabla:
- * - Cabecera en primera fila
- * - Autofiltro
- * - Anchos de columna estimados
- *
- * Se carga `xlsx` dinámicamente para no impactar el bundle inicial.
+ * Exporta una o varias hojas a Excel (.xlsx), con cabecera, autofiltro y anchos.
+ * Se carga `xlsx` al descargar para no impactar el bundle inicial.
  */
+export async function downloadXlsxWorkbook(opts: {
+  filename: string;
+  sheets: Array<{
+    name: string;
+    headers: string[];
+    rows: (string | number | null | undefined)[][];
+  }>;
+}): Promise<void> {
+  const sheets = opts.sheets.filter((sheet) => sheet.headers.length);
+  if (!sheets.length) return;
+
+  const XLSX = await import("xlsx");
+  const wb = XLSX.utils.book_new();
+  for (const sheet of sheets) {
+    const aoa: (string | number)[][] = [
+      sheet.headers,
+      ...sheet.rows.map((row) =>
+        sheet.headers.map((_, index) => (row[index] == null ? "" : (row[index] as string | number))),
+      ),
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const ref = ws["!ref"];
+    if (ref) ws["!autofilter"] = { ref };
+    ws["!cols"] = sheet.headers.map((header, index) => {
+      const maxLen = Math.max(String(header).length, ...sheet.rows.map((row) => String(row[index] ?? "").length));
+      return { wch: Math.min(60, Math.max(10, maxLen + 2)) };
+    });
+    XLSX.utils.book_append_sheet(wb, ws, sheet.name.slice(0, 31));
+  }
+  const out = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+  const blob = new Blob([out], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  downloadBlob(opts.filename.endsWith(".xlsx") ? opts.filename : `${opts.filename}.xlsx`, blob);
+}
+
 export async function downloadXlsxTable(opts: {
   filename: string;
   sheetName?: string;

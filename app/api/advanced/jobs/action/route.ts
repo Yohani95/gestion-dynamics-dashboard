@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
   const action = payload.action?.toUpperCase() as ActionType | undefined;
   const reason = payload.reason?.trim() ?? "";
 
-  const adminSession = getAdminSessionFromRequest(request);
+  const adminSession = await getAdminSessionFromRequest(request);
   if (!adminSession) {
     const auditId = await insertAdvancedAuditSafe({
       instance,

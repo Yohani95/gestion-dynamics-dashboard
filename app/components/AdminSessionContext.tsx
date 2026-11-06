@@ -9,12 +9,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { hasPermission as sessionHasPermission, isAdminRole } from "@/lib/authTypes";
 
 type SessionPayload = {
   success?: boolean;
   authenticated?: boolean;
   username?: string | null;
   role?: string | null;
+  permissions?: string[] | null;
+  defaultPath?: string | null;
   expiresAt?: string | null;
   provider?: string;
   error?: string;
@@ -26,11 +29,17 @@ type AdminSessionContextValue = {
   isAdmin: boolean;
   username: string | null;
   role: string | null;
+  permissions: string[];
+  defaultPath: string;
   expiresAt: string | null;
   provider: string;
   error: string | null;
+  hasPermission: (code: string) => boolean;
   refresh: (options?: { silent?: boolean }) => Promise<void>;
-  login: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  login: (
+    username: string,
+    password: string,
+  ) => Promise<{ success: boolean; error?: string; defaultPath?: string }>;
   logout: () => Promise<void>;
 };
 
@@ -41,6 +50,8 @@ function normalizeSession(payload: SessionPayload) {
     authenticated: Boolean(payload.authenticated),
     username: payload.username ?? null,
     role: payload.role ?? null,
+    permissions: Array.isArray(payload.permissions) ? payload.permissions : [],
+    defaultPath: payload.defaultPath || "/",
     expiresAt: payload.expiresAt ?? null,
     provider: payload.provider ?? "local",
   };
@@ -51,6 +62,8 @@ export function AdminSessionProvider({ children }: { children: ReactNode }) {
   const [authenticated, setAuthenticated] = useState(false);
   const [username, setUsername] = useState<string | null>(null);
   const [role, setRole] = useState<string | null>(null);
+  const [permissions, setPermissions] = useState<string[]>([]);
+  const [defaultPath, setDefaultPath] = useState("/");
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [provider, setProvider] = useState("local");
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +73,8 @@ export function AdminSessionProvider({ children }: { children: ReactNode }) {
     setAuthenticated(normalized.authenticated);
     setUsername(normalized.username);
     setRole(normalized.role);
+    setPermissions(normalized.permissions);
+    setDefaultPath(normalized.defaultPath);
     setExpiresAt(normalized.expiresAt);
     setProvider(normalized.provider);
   }, []);
@@ -92,6 +107,8 @@ export function AdminSessionProvider({ children }: { children: ReactNode }) {
         setAuthenticated(false);
         setUsername(null);
         setRole(null);
+        setPermissions([]);
+        setDefaultPath("/login");
         setExpiresAt(null);
       } finally {
         if (!options?.silent) {
@@ -125,7 +142,10 @@ export function AdminSessionProvider({ children }: { children: ReactNode }) {
 
       applyPayload(payload);
       setLoading(false);
-      return { success: true };
+      return {
+        success: true,
+        defaultPath: typeof payload.defaultPath === "string" ? payload.defaultPath : "/",
+      };
     },
     [applyPayload],
   );
@@ -139,6 +159,8 @@ export function AdminSessionProvider({ children }: { children: ReactNode }) {
     setAuthenticated(false);
     setUsername(null);
     setRole(null);
+    setPermissions([]);
+    setDefaultPath("/login");
     setExpiresAt(null);
     window.location.assign("/login");
   }, []);
@@ -147,27 +169,45 @@ export function AdminSessionProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
+  const hasPermission = useCallback(
+    (code: string) =>
+      sessionHasPermission(
+        {
+          role,
+          permissions,
+        },
+        code,
+      ),
+    [permissions, role],
+  );
+
   const value = useMemo<AdminSessionContextValue>(
     () => ({
       loading,
       authenticated,
-      isAdmin: authenticated && role?.toUpperCase() === "ADMIN",
+      isAdmin: authenticated && isAdminRole(role),
       username,
       role,
+      permissions,
+      defaultPath,
       expiresAt,
       provider,
       error,
+      hasPermission,
       refresh,
       login,
       logout,
     }),
     [
       authenticated,
+      defaultPath,
       error,
       expiresAt,
+      hasPermission,
       loading,
       login,
       logout,
+      permissions,
       provider,
       refresh,
       role,
@@ -185,4 +225,3 @@ export function useAdminSession() {
   }
   return context;
 }
-

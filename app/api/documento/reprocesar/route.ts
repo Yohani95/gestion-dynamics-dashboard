@@ -84,7 +84,7 @@ export async function POST(request: NextRequest) {
 
   const authTargetName = body.numero?.trim() || body.idDocumento?.trim() || "BULK_REPROCESO";
 
-  const adminSession = getAdminSessionFromRequest(request);
+  const adminSession = await getAdminSessionFromRequest(request);
 
   if (!adminSession) {
 

@@ -27,6 +27,7 @@ import InstanceSelector from "./InstanceSelector";
 import AdminSessionControl from "./AdminSessionControl";
 import JobBrowserNotifications from "./JobBrowserNotifications";
 import PwaInstallPrompt from "./PwaInstallPrompt";
+import { PERMISSION } from "@/lib/authTypes";
 
 type NavItem = {
   name: string;
@@ -50,6 +51,26 @@ const advancedNavItems: NavItem[] = [
   { name: "Jobs", href: "/advanced/jobs", icon: PlayCircle },
   { name: "SP Activos", href: "/advanced/sps", icon: Database },
 ];
+
+function HeaderActions() {
+  const { hasPermission, loading, authenticated } = useAdminSession();
+  const ready = authenticated && !loading;
+  const showJobsAlerts = ready && hasPermission(PERMISSION.MENU_ADVANCED);
+  const showInstanceSelector =
+    ready &&
+    (hasPermission(PERMISSION.MENU_INICIO) ||
+      hasPermission(PERMISSION.MENU_VENTAS) ||
+      hasPermission(PERMISSION.MENU_TRANSFERENCIAS) ||
+      hasPermission(PERMISSION.MENU_ADVANCED));
+
+  return (
+    <>
+      <AdminSessionControl />
+      {showJobsAlerts ? <JobBrowserNotifications /> : null}
+      {showInstanceSelector ? <InstanceSelector /> : null}
+    </>
+  );
+}
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -77,7 +98,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const SidebarContent = ({ currentPath }: { currentPath: string }) => {
     const { instance, isJobsOnly, supportsTransferencias } = useInstance();
-    const { authenticated, username, role, loading: sessionLoading } = useAdminSession();
+    const { authenticated, username, role, loading: sessionLoading, hasPermission } =
+      useAdminSession();
+    const navReady = authenticated && !sessionLoading;
+    const canMenuInicio = navReady && hasPermission(PERMISSION.MENU_INICIO);
+    const canMenuVentas = navReady && hasPermission(PERMISSION.MENU_VENTAS);
+    const canMenuHermes = navReady && hasPermission(PERMISSION.MENU_HERMES);
+    const canMenuTransferencias = navReady && hasPermission(PERMISSION.MENU_TRANSFERENCIAS);
+    const canMenuAdvanced = navReady && hasPermission(PERMISSION.MENU_ADVANCED);
     const isNavActiveLocal = (href: string) => {
       if (href === "/") return currentPath === "/";
       return currentPath === href || currentPath.startsWith(`${href}/`);
@@ -106,6 +134,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
       const loadAdvancedAlerts = async () => {
         if (!isMounted) return;
+        if (!canMenuAdvanced) return;
         if (document.visibilityState !== "visible") return;
         if (loadAlertsInFlightRef.current) return;
 
@@ -155,24 +184,29 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         window.clearInterval(intervalId);
         document.removeEventListener("visibilitychange", onVisibilityChange);
       };
-    }, [instance]);
+    }, [canMenuAdvanced, instance]);
 
     const isAdvancedActive = currentPath.startsWith("/advanced");
     const isVentasActive = currentPath.startsWith("/ventas");
-    const visibleRootNavItems = isJobsOnly ? [] : rootNavItems;
-    const visibleVentasNavItems = isJobsOnly ? [] : ventasNavItems;
+    const visibleRootNavItems = isJobsOnly || !canMenuInicio ? [] : rootNavItems;
+    const visibleVentasNavItems = isJobsOnly || !canMenuVentas ? [] : ventasNavItems;
     const visibleTailNavItems = isJobsOnly
       ? []
       : tailNavItems.filter((item) => {
-          if (!supportsTransferencias && item.href === "/transferencias") {
-            return false;
+          if (item.href === "/integraciones/hermes") {
+            return canMenuHermes;
           }
-          return true;
+          if (item.href === "/transferencias") {
+            return canMenuTransferencias && supportsTransferencias;
+          }
+          return false;
         });
     const ventasRootHref = visibleVentasNavItems[0]?.href ?? "/ventas";
-    const visibleAdvancedNavItems = isJobsOnly
-      ? advancedNavItems.filter((item) => item.href === "/advanced/jobs")
-      : advancedNavItems;
+    const visibleAdvancedNavItems = !canMenuAdvanced
+      ? []
+      : isJobsOnly
+        ? advancedNavItems.filter((item) => item.href === "/advanced/jobs")
+        : advancedNavItems;
     const advancedRootHref = visibleAdvancedNavItems[0]?.href ?? "/advanced/jobs";
 
     const normalizedUsername = username?.trim() ?? "";
@@ -181,7 +215,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     const displayRole = authenticated
       ? role === "ADMIN"
         ? "Administrador"
-        : (role ?? "Usuario")
+        : role === "HERMES"
+          ? "Operador HERMES"
+          : (role ?? "Usuario")
       : (sessionLoading ? "Verificando sesion..." : "Sin sesion");
 
     const displayInitials = (() => {
@@ -404,7 +440,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
 
-          {isDesktopCollapsed ? (
+          {visibleAdvancedNavItems.length > 0 && (isDesktopCollapsed ? (
             <Link
               href={advancedRootHref}
               onClick={() => setIsMobileOpen(false)}
@@ -553,6 +589,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               </AnimatePresence>
             </div>
+          )
           )}
         </nav>
 
@@ -654,9 +691,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex flex-1 flex-col gap-2 self-stretch sm:flex-row sm:items-center sm:gap-x-4 lg:gap-x-6">
               <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-800">{pageTitle}</h1>
               <div className="ml-0 flex flex-wrap items-center gap-2 sm:ml-auto sm:gap-x-4 lg:gap-x-6">
-                <AdminSessionControl />
-                <JobBrowserNotifications />
-                <InstanceSelector />
+                <HeaderActions />
               </div>
             </div>
           </div>

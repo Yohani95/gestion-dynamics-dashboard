@@ -106,7 +106,8 @@ function sanitizeTag(value: string) {
 
 export default function JobBrowserNotifications() {
   const { instance, instanceName } = useInstance();
-  const { isAdmin } = useAdminSession();
+  const { isAdmin, hasPermission } = useAdminSession();
+  const canJobs = hasPermission("menu.advanced");
   const [, setPermissionVersion] = useState(0);
   const [pollStatus, setPollStatus] = useState<"idle" | "ok" | "error">("idle");
   const [lastPollAt, setLastPollAt] = useState<string | null>(null);
@@ -153,7 +154,7 @@ export default function JobBrowserNotifications() {
   );
 
   useEffect(() => {
-    if (!enabled || !supported || permission !== "granted") return;
+    if (!canJobs || !enabled || !supported || permission !== "granted") return;
 
     let active = true;
 
@@ -253,7 +254,7 @@ export default function JobBrowserNotifications() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [enabled, instance, instanceName, permission, showNotification, supported]);
+  }, [canJobs, enabled, instance, instanceName, permission, showNotification, supported]);
 
   const buttonLabel = useMemo(() => {
     if (!enabled) return "Alertas off";
@@ -323,6 +324,10 @@ export default function JobBrowserNotifications() {
   };
 
   const canShowTestButton = isDev || isAdmin;
+
+  if (!canJobs) {
+    return null;
+  }
 
   return (
     <div className="inline-flex items-center gap-2">

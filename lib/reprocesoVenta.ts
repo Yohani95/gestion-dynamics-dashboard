@@ -1,6 +1,11 @@
 import { getPool, sql, executeProcedure } from "@/lib/db";
 import { insertAdvancedAuditSafe } from "@/lib/advancedControl";
 import { normalizeRut, normalizeTipoFolio } from "@/lib/reprocesoMasivoExcel";
+import {
+  loadEmpresaDescripcion,
+  loadLatestDynamicsSyncError,
+  resolveDynamicsProcedure,
+} from "@/lib/empresaLatinBrands";
 
 export const BULK_REPROCESO_MAX = 40;
 
@@ -148,9 +153,11 @@ export async function ejecutarReprocesoUno(
   }
 
   try {
+    const descripcionEmpresa = await loadEmpresaDescripcion(pool, codEmpresa);
+    const procedureName = resolveDynamicsProcedure("enviar", descripcionEmpresa);
     const result = (await executeProcedure(
       pool,
-      "dbo.Ges_EnviaVenta_Dyn_optimizado",
+      procedureName,
       (req) => {
         req.input("Cod_Empresa", sql.UniqueIdentifier, codEmpresa);
         req.input("Fecha", sql.Date, new Date(fecha));
@@ -167,6 +174,11 @@ export async function ejecutarReprocesoUno(
 
     const status = result.output?.Status ?? result.returnValue ?? -1;
     const ok = status === 1;
+    let mensaje = ok ? "Reproceso ejecutado." : `Procedimiento devolvio estado ${status}.`;
+    if (!ok) {
+      const syncError = await loadLatestDynamicsSyncError(pool, codEmpresa);
+      if (syncError) mensaje = `${mensaje} ${syncError}`;
+    }
     const auditId = await insertAdvancedAuditSafe({
       instance,
       userApp: adminUsername,
@@ -174,9 +186,7 @@ export async function ejecutarReprocesoUno(
       targetType: "VENTA",
       targetName: idDocumento,
       result: ok ? "SUCCESS" : "FAILED",
-      detail: ok
-        ? "Reproceso ejecutado correctamente."
-        : `Procedimiento devolvio estado ${status}.`,
+      detail: ok ? "Reproceso ejecutado correctamente." : mensaje,
     });
 
     return {
@@ -185,7 +195,7 @@ export async function ejecutarReprocesoUno(
       numero: item.numero,
       tipo: item.tipo,
       status,
-      mensaje: ok ? "Reproceso ejecutado." : `Procedimiento devolvio estado ${status}.`,
+      mensaje,
       auditId: auditId ?? undefined,
     };
   } catch (error) {
