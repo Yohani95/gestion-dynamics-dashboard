@@ -16,6 +16,7 @@ import {
   ChevronDown,
   Wrench,
   Activity,
+  PackageSearch,
 } from "lucide-react";
 import {
   InstanceProvider,
@@ -44,6 +45,7 @@ const ventasNavItems: NavItem[] = [
 
 const tailNavItems: NavItem[] = [
   { name: "Integraciones HERMES", href: "/integraciones/hermes", icon: Activity },
+  { name: "Devoluciones Mercado Libre", href: "/integraciones/mercadolibre/devoluciones", icon: PackageSearch },
   { name: "Transferencias", href: "/transferencias", icon: ArrowRightLeft },
 ];
 
@@ -86,6 +88,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           ? "Diagnostico Integracion Dynamics"
         : pathname.startsWith("/integraciones/hermes")
           ? "Control operativo HERMES"
+        : pathname.startsWith("/integraciones/mercadolibre")
+          ? "Devoluciones Mercado Libre"
         : pathname.startsWith("/transferencias")
           ? "Gestion de Transferencias"
           : pathname.startsWith("/advanced/jobs")
@@ -104,6 +108,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     const canMenuInicio = navReady && hasPermission(PERMISSION.MENU_INICIO);
     const canMenuVentas = navReady && hasPermission(PERMISSION.MENU_VENTAS);
     const canMenuHermes = navReady && hasPermission(PERMISSION.MENU_HERMES);
+    const canMenuMeliReturns = navReady && hasPermission(PERMISSION.MENU_MELI_RETURNS);
     const canMenuTransferencias = navReady && hasPermission(PERMISSION.MENU_TRANSFERENCIAS);
     const canMenuAdvanced = navReady && hasPermission(PERMISSION.MENU_ADVANCED);
     const isNavActiveLocal = (href: string) => {
@@ -195,6 +200,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       : tailNavItems.filter((item) => {
           if (item.href === "/integraciones/hermes") {
             return canMenuHermes;
+          }
+          if (item.href === "/integraciones/mercadolibre/devoluciones") {
+            return canMenuMeliReturns;
           }
           if (item.href === "/transferencias") {
             return canMenuTransferencias && supportsTransferencias;

@@ -2,7 +2,7 @@ import sql from "mssql";
 import { resolveInstanceId } from "@/lib/instances";
 import { getPool } from "@/lib/db";
 
-export type AdvancedTargetType = "JOB" | "SP" | "VENTA" | "TRASPASO" | "HERMES";
+export type AdvancedTargetType = "JOB" | "SP" | "VENTA" | "TRASPASO" | "HERMES" | "MELI";
 export type AdvancedResult = "SUCCESS" | "FAILED" | "DENIED";
 
 export function resolveInstanceKey(instanceHeader?: string | null) {

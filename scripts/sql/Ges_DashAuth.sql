@@ -90,9 +90,11 @@ USING (VALUES
   (N'menu.inicio', N'Menu Inicio'),
   (N'menu.ventas', N'Menu Ventas'),
   (N'menu.hermes', N'Menu Integraciones HERMES'),
+  (N'menu.meli_returns', N'Menu Devoluciones Mercado Libre'),
   (N'menu.transferencias', N'Menu Transferencias'),
   (N'menu.advanced', N'Menu Avanzado'),
-  (N'hermes.operate', N'Operar HERMES (sync, reintentos, status)')
+  (N'hermes.operate', N'Operar HERMES (sync, reintentos, status)'),
+  (N'meli.manage_connection', N'Administrar conexion OAuth Mercado Libre')
 ) AS source (Codigo, Nombre)
 ON target.Codigo = source.Codigo
 WHEN NOT MATCHED THEN

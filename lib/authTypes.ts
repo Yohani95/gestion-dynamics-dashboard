@@ -7,9 +7,11 @@ export const PERMISSION = {
   MENU_INICIO: "menu.inicio",
   MENU_VENTAS: "menu.ventas",
   MENU_HERMES: "menu.hermes",
+  MENU_MELI_RETURNS: "menu.meli_returns",
   MENU_TRANSFERENCIAS: "menu.transferencias",
   MENU_ADVANCED: "menu.advanced",
   HERMES_OPERATE: "hermes.operate",
+  MELI_MANAGE_CONNECTION: "meli.manage_connection",
 } as const;
 
 export type PermissionCode = (typeof PERMISSION)[keyof typeof PERMISSION];
@@ -18,14 +20,17 @@ export const ALL_PERMISSION_CODES: PermissionCode[] = [
   PERMISSION.MENU_INICIO,
   PERMISSION.MENU_VENTAS,
   PERMISSION.MENU_HERMES,
+  PERMISSION.MENU_MELI_RETURNS,
   PERMISSION.MENU_TRANSFERENCIAS,
   PERMISSION.MENU_ADVANCED,
   PERMISSION.HERMES_OPERATE,
+  PERMISSION.MELI_MANAGE_CONNECTION,
 ];
 
 export const MENU_HOME_PATHS: Array<{ permission: PermissionCode; path: string }> = [
   { permission: PERMISSION.MENU_INICIO, path: "/" },
   { permission: PERMISSION.MENU_HERMES, path: "/integraciones/hermes" },
+  { permission: PERMISSION.MENU_MELI_RETURNS, path: "/integraciones/mercadolibre/devoluciones" },
   { permission: PERMISSION.MENU_VENTAS, path: "/ventas" },
   { permission: PERMISSION.MENU_TRANSFERENCIAS, path: "/transferencias" },
   { permission: PERMISSION.MENU_ADVANCED, path: "/advanced/jobs" },
@@ -86,6 +91,10 @@ const ROUTE_PERMISSION_RULES: RoutePermissionRule[] = [
   {
     prefixes: ["/integraciones/hermes", "/api/hermes"],
     permission: PERMISSION.MENU_HERMES,
+  },
+  {
+    prefixes: ["/integraciones/mercadolibre", "/api/meli"],
+    permission: PERMISSION.MENU_MELI_RETURNS,
   },
   {
     prefixes: ["/ventas", "/api/documento", "/api/documentos", "/api/dynamics"],

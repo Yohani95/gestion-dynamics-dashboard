@@ -14,6 +14,8 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/login",
   "/api/auth/session",
   "/api/auth/logout",
+  "/api/meli/oauth/callback",
+  "/api/internal/meli/sync",
 ]);
 
 function normalizeUsername(value: string) {
