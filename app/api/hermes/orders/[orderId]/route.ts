@@ -14,7 +14,7 @@ import {
   getSatOrder,
   getVtexOrder,
 } from "@/lib/hermes/providers";
-import { reconcileOrderById } from "@/lib/hermes/reconciliation";
+import { probeModdoStatus, reconcileOrderById } from "@/lib/hermes/reconciliation";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +23,24 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const banner = request.nextUrl.searchParams.get("banner") || "THELINE";
   const hermesOnly = request.nextUrl.searchParams.get("hermesOnly") === "1";
   const reconcile = request.nextUrl.searchParams.get("reconcile") === "1";
+  const moddoOnly = request.nextUrl.searchParams.get("moddoOnly") === "1";
   const config = getBannerConfig(banner);
+
+  if (moddoOnly) {
+    if (!config) return NextResponse.json({ error: "Banner inválido." }, { status: 400 });
+    try {
+      const status = await probeModdoStatus(banner, orderId);
+      return NextResponse.json(
+        { banner, orderId, moddo: { status } },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    } catch (error) {
+      return NextResponse.json(
+        { error: error instanceof Error ? error.message : "MODDO no disponible." },
+        { status: 502 },
+      );
+    }
+  }
 
   if (hermesOnly) {
     try {

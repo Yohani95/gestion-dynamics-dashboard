@@ -144,7 +144,7 @@ export default function PickeoPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const stores = report?.stores ?? [];
+  const stores = useMemo(() => report?.stores ?? [], [report]);
   const visibleStores = store === "ALL" ? stores : stores.filter((row) => `${row.banner}|${row.store}` === store);
   const focusedStore = visibleStores.length === 1 && store !== "ALL" ? visibleStores[0] : null;
   const storeOptions = useMemo(
@@ -415,6 +415,8 @@ export default function PickeoPage() {
           Aceptar mide desde la carga hasta la asignación. El paso a pendiente de retiro mide desde la preparación
           hasta el retiro del operador. El rechazo total todavía no guarda esa hora. El estado actual corresponde
           al rango consultado; al elegir una tienda cambian las tarjetas, el ranking y los rechazos.
+          Las tiendas corresponden a la preparación de cada producto, no al destino de retiro. Un pedido
+          repartido cuenta una vez en cada tienda que lo prepara y una sola vez en el total general.
         </p>
       </section>
 

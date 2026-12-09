@@ -1,5 +1,6 @@
 import "server-only";
 import sql from "mssql";
+import { pickingMinutes, summarizePicking, type PickingOrderFact } from "./pickingModel";
 import { getPool, prefixSqlBatch } from "@/lib/db";
 import type { InstanceId } from "@/lib/instances";
 import {
@@ -7,9 +8,6 @@ import {
   type PickingBannerCode,
   type PickingRejectionRow,
   type PickingReport,
-  type PickingStatusRow,
-  type PickingStoreRow,
-  type PickingTotals,
 } from "./pickingTypes";
 
 const REQUIRED_ORDER_COLUMNS = [
@@ -27,6 +25,7 @@ const REQUIRED_ORDER_COLUMNS = [
 
 const REQUIRED_LINE_COLUMNS = [
   "Cod_Pedido",
+  "Cod_TiendaPreparacion",
   "EstiloColorTalla",
   "Cantidad",
   "Cantidad_Aceptadas",
@@ -48,17 +47,6 @@ const BANNER_SCOPES: BannerScope[] = [
   { code: "ANDPAC", match: "%SALTY%", mode: "like" },
 ];
 
-type OrderFact = {
-  banner: PickingBannerCode;
-  store: string;
-  status: string;
-  decision: string;
-  acceptMinutes: number | null;
-  rejectMinutes: number | null;
-  pickupMinutes: number | null;
-  hasLineReject: boolean;
-};
-
 const REJECTION_LIMIT = 2000;
 
 function nextDate(day: string) {
@@ -71,20 +59,6 @@ function nextDate(day: string) {
 /** Gestión guarda la hora de Chile sin zona. El driver la trata como componentes UTC. */
 function sqlDay(day: string) {
   return new Date(`${day}T00:00:00.000Z`);
-}
-
-function median(values: number[]) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  if (sorted.length % 2 === 1) return sorted[mid];
-  return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
-}
-
-function average(values: number[]) {
-  if (!values.length) return null;
-  const total = values.reduce((sum, value) => sum + value, 0);
-  return Math.round(total / values.length);
 }
 
 function asBanner(value: unknown): PickingBannerCode | null {
@@ -100,31 +74,9 @@ function asText(value: unknown, fallback = "") {
   return text || fallback;
 }
 
-function asMinutes(value: unknown) {
-  const minutes = Number(value);
-  if (!Number.isFinite(minutes) || minutes < 0) return null;
-  return Math.round(minutes);
-}
-
 function asCount(value: unknown) {
   const count = Number(value);
   return Number.isFinite(count) ? count : 0;
-}
-
-function emptyTotals(): PickingTotals {
-  return {
-    orders: 0,
-    accepted: 0,
-    rejected: 0,
-    partial: 0,
-    acceptCount: 0,
-    acceptMedianMinutes: null,
-    acceptAvgMinutes: null,
-    pickupCount: 0,
-    pickupMedianMinutes: null,
-    pickupAvgMinutes: null,
-    rejectedWithoutTime: 0,
-  };
 }
 
 async function missingColumns(pool: sql.ConnectionPool, table: string, columns: readonly string[]) {
@@ -175,7 +127,6 @@ async function loadOrders(pool: sql.ConnectionPool, from: string, toExclusive: s
       SELECT
         O.Cod_Pedido,
         ${bannerSql} AS Banner,
-        COALESCE(NULLIF(T.Descripcion, ''), N'Sin tienda') AS StoreName,
         COALESCE(NULLIF(P.Descripcion, ''), N'Sin estado') AS StatusName,
         UPPER(LTRIM(RTRIM(COALESCE(O.Estadopedido, '')))) AS DecisionCode,
         CASE
@@ -205,35 +156,40 @@ async function loadOrders(pool: sql.ConnectionPool, from: string, toExclusive: s
       WHERE O.FechaHoraCarga >= @From
         AND O.FechaHoraCarga < @ToExclusive
         AND (${whereSql})
+    ), LineStores AS (
+      SELECT P.Cod_Pedido, P.Cod_TiendaPreparacion,
+        MAX(CASE WHEN ISNULL(P.Cantidad_Rechazo, 0) > 0 OR P.EstadoProducto = 'R' THEN 1 ELSE 0 END) AS HasLineReject
+      FROM dbo.Ges_EcoOrder_Product P
+      INNER JOIN Ventana V ON V.Cod_Pedido=P.Cod_Pedido
+      GROUP BY P.Cod_Pedido, P.Cod_TiendaPreparacion
     )
     SELECT
+      CONVERT(nvarchar(36),V.Cod_Pedido) AS OrderKey,
       V.Banner,
-      V.StoreName,
+      COALESCE(NULLIF(T.Descripcion, ''), N'Sin tienda de preparación') AS StoreName,
       V.StatusName,
       V.DecisionCode,
       V.AcceptMinutes,
       V.RejectMinutes,
       V.PickupMinutes,
-      CASE WHEN R.Cod_Pedido IS NULL THEN 0 ELSE 1 END AS HasLineReject
+      ISNULL(S.HasLineReject,0) AS HasLineReject
     FROM Ventana V
-    LEFT JOIN (
-      SELECT DISTINCT P.Cod_Pedido
-      FROM dbo.Ges_EcoOrder_Product P WITH (NOLOCK)
-      INNER JOIN Ventana V2 ON V2.Cod_Pedido = P.Cod_Pedido
-      WHERE ISNULL(P.Cantidad_Rechazo, 0) > 0 OR P.EstadoProducto = 'R'
-    ) R ON R.Cod_Pedido = V.Cod_Pedido;
+    LEFT JOIN LineStores S ON S.Cod_Pedido=V.Cod_Pedido
+    LEFT JOIN dbo.Ges_Tiendas T ON T.Cod_Tienda=S.Cod_TiendaPreparacion;
   `));
   return (result.recordset as Array<Record<string, unknown>>).flatMap((row) => {
     const banner = asBanner(row.Banner);
     if (!banner) return [];
-    const fact: OrderFact = {
+    const fact: PickingOrderFact = {
+      orderId: asText(row.OrderKey),
       banner,
+      bannerLabel: pickingBannerLabel(banner),
       store: asText(row.StoreName, "Sin tienda"),
       status: asText(row.StatusName, "Sin estado"),
       decision: asText(row.DecisionCode).toUpperCase(),
-      acceptMinutes: asMinutes(row.AcceptMinutes),
-      rejectMinutes: asMinutes(row.RejectMinutes),
-      pickupMinutes: asMinutes(row.PickupMinutes),
+      acceptMinutes: pickingMinutes(row.AcceptMinutes),
+      rejectMinutes: pickingMinutes(row.RejectMinutes),
+      pickupMinutes: pickingMinutes(row.PickupMinutes),
       hasLineReject: Number(row.HasLineReject) === 1,
     };
     return [fact];
@@ -270,8 +226,9 @@ async function loadRejections(pool: sql.ConnectionPool, from: string, toExclusiv
       END AS RejectMinutes
     FROM dbo.Ges_EcoOrders O WITH (NOLOCK)
     INNER JOIN dbo.Ges_EcoOrder_Product P WITH (NOLOCK) ON P.Cod_Pedido = O.Cod_Pedido
-    LEFT JOIN dbo.Ges_Tiendas T WITH (NOLOCK) ON T.Cod_Tienda = O.Cod_TiendaPreparacion
-    LEFT JOIN dbo.Ges_Empresas E WITH (NOLOCK) ON E.Cod_Empresa = T.Cod_Empresa
+    LEFT JOIN dbo.Ges_Tiendas T WITH (NOLOCK) ON T.Cod_Tienda = P.Cod_TiendaPreparacion
+    LEFT JOIN dbo.Ges_Tiendas H WITH (NOLOCK) ON H.Cod_Tienda = O.Cod_TiendaPreparacion
+    LEFT JOIN dbo.Ges_Empresas E WITH (NOLOCK) ON E.Cod_Empresa = H.Cod_Empresa
     LEFT JOIN dbo.Ges_Parametros M WITH (NOLOCK) ON M.Cod_Parametro = P.Cod_Motivo
     WHERE O.FechaHoraCarga >= @From
       AND O.FechaHoraCarga < @ToExclusive
@@ -299,95 +256,10 @@ async function loadRejections(pool: sql.ConnectionPool, from: string, toExclusiv
       rejectedQty: asCount(row.RejectedQty),
       reason: asText(row.Reason) || null,
       loadedAt: asText(row.LoadedAt),
-      rejectMinutes: kind === "total" ? asMinutes(row.RejectMinutes) : null,
+      rejectMinutes: kind === "total" ? pickingMinutes(row.RejectMinutes) : null,
     };
     return [item];
   });
-}
-
-function summarize(orders: OrderFact[]): Pick<PickingReport, "totals" | "statuses" | "stores"> {
-  const acceptMinutes: number[] = [];
-  const pickupMinutes: number[] = [];
-  const totals = emptyTotals();
-  const statusCounts = new Map<string, number>();
-  const storeBuckets = new Map<string, { row: PickingStoreRow; accept: number[]; pickup: number[] }>();
-
-  for (const order of orders) {
-    totals.orders += 1;
-    const accepted = order.decision === "A";
-    const rejected = order.decision === "R";
-    const partial = accepted && order.hasLineReject;
-    if (accepted) totals.accepted += 1;
-    if (rejected) totals.rejected += 1;
-    if (partial) totals.partial += 1;
-    if (rejected && order.rejectMinutes == null) totals.rejectedWithoutTime += 1;
-    if (order.acceptMinutes != null) acceptMinutes.push(order.acceptMinutes);
-    if (order.pickupMinutes != null) pickupMinutes.push(order.pickupMinutes);
-    statusCounts.set(order.status, (statusCounts.get(order.status) ?? 0) + 1);
-
-    const key = `${order.banner}|${order.store}`;
-    let bucket = storeBuckets.get(key);
-    if (!bucket) {
-      bucket = {
-        row: {
-          banner: order.banner,
-          bannerLabel: pickingBannerLabel(order.banner),
-          store: order.store,
-          orders: 0,
-          accepted: 0,
-          rejected: 0,
-          partial: 0,
-          rejectedWithoutTime: 0,
-          rejectRate: 0,
-          acceptCount: 0,
-          acceptMedianMinutes: null,
-          acceptAvgMinutes: null,
-          pickupCount: 0,
-          pickupMedianMinutes: null,
-          pickupAvgMinutes: null,
-        },
-        accept: [],
-        pickup: [],
-      };
-      storeBuckets.set(key, bucket);
-    }
-    bucket.row.orders += 1;
-    if (accepted) bucket.row.accepted += 1;
-    if (rejected) bucket.row.rejected += 1;
-    if (partial) bucket.row.partial += 1;
-    if (rejected && order.rejectMinutes == null) bucket.row.rejectedWithoutTime += 1;
-    if (order.acceptMinutes != null) bucket.accept.push(order.acceptMinutes);
-    if (order.pickupMinutes != null) bucket.pickup.push(order.pickupMinutes);
-  }
-
-  totals.acceptCount = acceptMinutes.length;
-  totals.acceptMedianMinutes = median(acceptMinutes);
-  totals.acceptAvgMinutes = average(acceptMinutes);
-  totals.pickupCount = pickupMinutes.length;
-  totals.pickupMedianMinutes = median(pickupMinutes);
-  totals.pickupAvgMinutes = average(pickupMinutes);
-
-  const statuses: PickingStatusRow[] = [...statusCounts.entries()]
-    .map(([status, count]) => ({ status, count }))
-    .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status, "es"));
-
-  const stores: PickingStoreRow[] = [...storeBuckets.values()]
-    .map((bucket) => {
-      const rejectedUnits = bucket.row.rejected + bucket.row.partial;
-      return {
-        ...bucket.row,
-        rejectRate: bucket.row.orders ? rejectedUnits / bucket.row.orders : 0,
-        acceptCount: bucket.accept.length,
-        acceptMedianMinutes: median(bucket.accept),
-        acceptAvgMinutes: average(bucket.accept),
-        pickupCount: bucket.pickup.length,
-        pickupMedianMinutes: median(bucket.pickup),
-        pickupAvgMinutes: average(bucket.pickup),
-      };
-    })
-    .sort((a, b) => b.rejected + b.partial - (a.rejected + a.partial) || b.orders - a.orders || a.store.localeCompare(b.store, "es"));
-
-  return { totals, statuses, stores };
 }
 
 async function loadInstance(
@@ -423,7 +295,7 @@ export async function loadStorePicking(from: string, to: string, banners: Pickin
 
   const toExclusive = nextDate(to);
   const warnings: string[] = [];
-  const orders: OrderFact[] = [];
+  const orders: PickingOrderFact[] = [];
   const rejections: PickingRejectionRow[] = [];
 
   for (const [instance, instanceScopes] of byInstance) {
@@ -442,7 +314,7 @@ export async function loadStorePicking(from: string, to: string, banners: Pickin
     warnings.push(`Se muestran los ${REJECTION_LIMIT} rechazos más recientes del rango.`);
   }
 
-  const summary = summarize(orders);
+  const summary = summarizePicking(orders);
   return {
     generatedAt: new Date().toISOString(),
     from,

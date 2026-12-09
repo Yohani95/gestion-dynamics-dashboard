@@ -19,7 +19,7 @@ async function resolveConnectionString() {
   return { server, database, user, password, port: Number.isFinite(port) ? port : 1433, options: { encrypt, trustServerCertificate: true }, pool: { max: 10, min: 0 }, connectionTimeout: 30_000, requestTimeout: 120_000 } satisfies sql.config;
 }
 
-async function getHermesPool() {
+export async function getHermesPool() {
   poolPromise ??= resolveConnectionString().then((connection) => new sql.ConnectionPool(connection).connect());
   try { return await poolPromise; } catch (error) { poolPromise = null; throw error; }
 }
@@ -428,6 +428,20 @@ export async function findHermesOrderRecord(orderId: string, idSite?: string | n
   const row = result.recordset[0] as Record<string, unknown> | undefined;
   if (!row) return null;
   return mapHermesOrderRecord(row);
+}
+
+/** Exact identifiers for interactive tracing; avoid scanning every JSON payload with LIKE. */
+export async function findHermesTraceRecord(orderId: string, idSite: string): Promise<HermesOrderRecord | null> {
+  const { traceDeadline } = await import("./traceModel");
+  const pool = await traceDeadline(getHermesPool());
+  const request = pool.request().input("OrderId", sql.NVarChar(100), orderId.trim()).input("IdSite", sql.NVarChar(32), idSite);
+  const timer = setTimeout(() => request.cancel(), 15_000);
+  try {
+    const result = await request.query(`SELECT TOP(1) Id,IdSite,OrderNumber,GeneralOrderNumber,InternalOrderId,OrderDateUtc,Status,ExternalStatusId,Channel,Amount,RawPayloadJson,FirstSeenAtUtc,LastSeenAtUtc,LastPolledAtUtc
+      FROM dbo.moddo_orders WHERE ${sqlMatchesModdoSite()} AND (OrderNumber=@OrderId OR GeneralOrderNumber=@OrderId OR InternalOrderId=TRY_CONVERT(bigint,@OrderId)
+      OR JSON_VALUE(RawPayloadJson,'$.originalOrderNumber')=@OrderId) ORDER BY LastSeenAtUtc DESC;`);
+    return result.recordset[0] ? mapHermesOrderRecord(result.recordset[0]) : null;
+  } finally { clearTimeout(timer); }
 }
 
 export async function findHermesOrderById(id: string): Promise<HermesOrderRecord | null> {

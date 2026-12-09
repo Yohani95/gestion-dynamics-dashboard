@@ -318,14 +318,17 @@ function parseNestedJson(value: unknown) {
   }
 }
 
-export async function getModdoOrderLive(config: HermesBannerConfig, orderId: string) {
+export async function getModdoOrderLive(config: HermesBannerConfig, orderId: string, signal?: AbortSignal) {
   const api = getHermesApiConfig();
+  const init = signal ? { signal } : undefined;
   const value = api.baseUrl
     ? await hermesFetch(
         `/api/v1/moddo/validate/orders/${encodeURIComponent(orderId)}?idSite=${encodeURIComponent(config.idSite)}`,
+        init,
       )
     : await hermesCoreFetch(
         `/rest/orders/idSite/${encodeURIComponent(config.idSite)}/${encodeURIComponent(orderId)}`,
+        init,
       );
   return parseNestedJson(value);
 }

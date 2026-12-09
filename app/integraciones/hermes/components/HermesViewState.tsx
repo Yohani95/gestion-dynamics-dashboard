@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import type {
+  ModdoPresence,
   OrderDiagnosis,
   ReconciledOrder,
   ReconciliationResponse,
@@ -104,6 +105,7 @@ type OrdersState = {
   lookupOrderId: string;
   lookupRecord: HermesDbOrderRecord | null;
   lookupReconciled: ReconciledOrder | null;
+  lookupModdo: ModdoPresence | null;
   lookupDiagnosis: OrderDiagnosis | null;
   lookupWarnings: string[];
   lookupExpanded: boolean;
@@ -149,6 +151,7 @@ export function HermesViewStateProvider({ children }: { children: ReactNode }) {
     lookupOrderId: "",
     lookupRecord: null,
     lookupReconciled: null,
+    lookupModdo: null,
     lookupDiagnosis: null,
     lookupWarnings: [],
     lookupExpanded: true,

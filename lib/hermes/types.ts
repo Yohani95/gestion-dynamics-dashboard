@@ -73,6 +73,12 @@ export type ReconciledOrder = {
   sources: Partial<Record<OrderStage, NormalizedOrder>>;
 };
 
+/** Presencia del pedido en MODDO en vivo. Solo se consulta al buscar un pedido. */
+export type ModdoPresence = {
+  status: OrderStageStatus;
+  order: NormalizedOrder | null;
+};
+
 export type ReconciliationResponse = {
   generatedAt: string;
   from: string;

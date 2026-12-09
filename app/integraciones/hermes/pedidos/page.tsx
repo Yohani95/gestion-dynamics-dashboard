@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import dynamic from "next/dynamic";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Download, Minimize2, RefreshCw, Search, X, WifiOff } from "lucide-react";
 import JsonModal from "../components/JsonModal";
 import JsonViewer from "../components/JsonViewer";
@@ -13,6 +14,8 @@ import {
 } from "@/lib/hermes/exportReconciliationExcel";
 import type {
   DiagnosisConfidence,
+  ModdoPresence,
+  NormalizedOrder,
   OrderDiagnosis,
   OrderDifference,
   OrderStage,
@@ -20,6 +23,9 @@ import type {
   ReconciledOrder,
   ReconciliationResponse,
 } from "@/lib/hermes/types";
+
+const OrderTraceModal = dynamic(() => import("../components/OrderTraceModal"), { ssr: false });
+const TRACE_BUTTON_INTERACTION = "cursor-pointer transition-colors enabled:hover:border-emerald-900 enabled:hover:bg-emerald-800 enabled:hover:text-white enabled:active:bg-emerald-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed";
 
 function eachDate(from: string, to: string) {
   const dates: string[] = [];
@@ -156,18 +162,35 @@ const differenceLabel: Record<OrderDifference, string> = {
 const filterLabel: Record<string, string> = {
   ...differenceLabel,
   vtex_only: "Solo en VTEX",
+  moddo_present: "Presente en MODDO",
+  moddo_missing: "Faltante en MODDO",
+  moddo_unavailable: "Sin conexión MODDO",
 };
+
+function moddoKey(banner: string, orderId: string) {
+  return `${banner}|${orderId}`;
+}
+
+type ModdoProbeState = {
+  byOrder: Record<string, OrderStageStatus>;
+  checked: number;
+  total: number;
+  done: boolean;
+};
+
+const emptyModdoProbe: ModdoProbeState = { byOrder: {}, checked: 0, total: 0, done: false };
 
 function isVtexOnly(item: ReconciledOrder) {
   return item.stages.vtex === "present" && item.stages.hermes !== "present";
 }
 
-function StageBadge({ status }: { status: OrderStageStatus }) {
+function StageBadge({ status, help }: { status: OrderStageStatus; help?: string }) {
   const ui = statusUi[status];
+  if (!ui) return null;
   const Icon = ui.icon;
   return (
     <span
-      title={ui.help}
+      title={help ?? ui.help}
       className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-bold ring-1 ring-inset ${ui.className}`}
     >
       <Icon className="h-3 w-3" />
@@ -176,13 +199,67 @@ function StageBadge({ status }: { status: OrderStageStatus }) {
   );
 }
 
-function OrderDetail({ item, tall = false }: { item: ReconciledOrder; tall?: boolean }) {
-  const available = stages.filter(([key]) => item.sources[key]);
-  const [tab, setTab] = useState<OrderStage>(available[0]?.[0] ?? "vtex");
+function StageRow({
+  item,
+  moddo = null,
+  moddoLoading = false,
+}: {
+  item: ReconciledOrder;
+  moddo?: OrderStageStatus | null;
+  moddoLoading?: boolean;
+}) {
+  const cells: Array<{ key: string; label: string; status: OrderStageStatus | null; help?: string }> = [];
+  for (const [key, label] of stages) {
+    if (key === "hermes") {
+      cells.push({
+        key: "moddo",
+        label: "MODDO",
+        status: moddo,
+        help: "Consulta en vivo a MODDO. No es la copia guardada en HermesDb.",
+      });
+    }
+    cells.push({ key, label, status: item.stages[key] ?? null });
+  }
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+      {cells.map((cell) => (
+        <span key={cell.key} className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] font-bold text-zinc-600">
+          {cell.label}
+          {cell.key === "moddo" && moddoLoading && !cell.status ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-1 text-[11px] font-bold text-zinc-600 ring-1 ring-inset ring-zinc-500/20">
+              <Clock3 className="h-3 w-3" />
+              Consultando
+            </span>
+          ) : (
+            <StageBadge status={cell.status ?? "unavailable"} help={cell.help} />
+          )}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function OrderDetail({
+  item,
+  tall = false,
+  moddoOrder = null,
+}: {
+  item: ReconciledOrder;
+  tall?: boolean;
+  moddoOrder?: NormalizedOrder | null;
+}) {
+  const available = stages.filter(([key]) => item.sources?.[key]);
+  const tabs: Array<{ key: string; label: string }> = [];
+  for (const [key, label] of available) {
+    if (key === "hermes" && moddoOrder) tabs.push({ key: "moddo", label: "MODDO" });
+    tabs.push({ key, label });
+  }
+  if (moddoOrder && !tabs.some((tabItem) => tabItem.key === "moddo")) tabs.unshift({ key: "moddo", label: "MODDO" });
+  const [tab, setTab] = useState(tabs[0]?.key ?? "vtex");
   return (
     <div className={tall ? "space-y-3" : "border-t border-zinc-200 bg-zinc-50/70 p-4 sm:p-6"}>
       <div className="mb-3 flex flex-wrap gap-2">
-        {available.map(([key, label]) => (
+        {tabs.map(({ key, label }) => (
           <button
             key={key}
             type="button"
@@ -195,13 +272,16 @@ function OrderDetail({ item, tall = false }: { item: ReconciledOrder; tall?: boo
           </button>
         ))}
       </div>
+      {tab === "moddo" && (
+        <p className="mb-2 text-xs text-zinc-500">Fuente: pedido consultado en vivo en MODDO.</p>
+      )}
       {tab === "hermes" && (
         <p className="mb-2 text-xs text-zinc-500">
           Fuente: tabla <code className="rounded bg-zinc-200 px-1">HermesDb.dbo.moddo_orders</code> (pedido
-          persistido por HERMES/MODDO), no la API MODDO en vivo.
+          persistido por el worker). La pestaña MODDO, cuando aparece, es la consulta en vivo.
         </p>
       )}
-      <JsonViewer value={item.sources[tab]?.rawJson} tall={tall} />
+      <JsonViewer value={tab === "moddo" ? moddoOrder?.rawJson : item.sources?.[tab as OrderStage]?.rawJson} tall={tall} />
     </div>
   );
 }
@@ -412,10 +492,46 @@ function DiagnosisPanel({
 function OrderJsonPopup({
   item,
   onClose,
+  moddo = null,
+  waiting = false,
 }: {
   item: ReconciledOrder;
   onClose: () => void;
+  moddo?: OrderStageStatus | null;
+  waiting?: boolean;
 }) {
+  const [status, setStatus] = useState<OrderStageStatus | null>(moddo);
+  const [loading, setLoading] = useState(!moddo);
+  useEffect(() => {
+    if (moddo) {
+      setStatus(moddo);
+      setLoading(false);
+      return;
+    }
+    if (waiting) {
+      setStatus(null);
+      setLoading(true);
+      return;
+    }
+    let active = true;
+    const params = new URLSearchParams({ banner: item.order.bannerCode, moddoOnly: "1" });
+    fetch(`/api/hermes/orders/${encodeURIComponent(item.order.orderId)}?${params}`, { cache: "no-store" })
+      .then(async (response) => {
+        const json = (await response.json().catch(() => ({}))) as { moddo?: { status?: OrderStageStatus } };
+        if (!active) return;
+        setStatus(response.ok && json.moddo?.status ? json.moddo.status : "unavailable");
+      })
+      .catch(() => {
+        if (active) setStatus("unavailable");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [item.order.bannerCode, item.order.orderId, moddo, waiting]);
+
   return (
     <div
       className="fixed inset-0 z-[90] flex items-end justify-center bg-zinc-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
@@ -436,9 +552,24 @@ function OrderJsonPopup({
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {stages.map(([key, label]) => (
-                <span key={key} className="inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-600">
-                  {label}
-                  <StageBadge status={item.stages[key]} />
+                <span key={key} className="contents">
+                  {key === "hermes" && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-600">
+                      MODDO
+                      {loading && !status ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-1 text-[11px] font-bold text-zinc-600 ring-1 ring-inset ring-zinc-500/20">
+                          <Clock3 className="h-3 w-3" />
+                          Consultando
+                        </span>
+                      ) : (
+                        <StageBadge status={status ?? "unavailable"} help="Consulta en vivo a MODDO." />
+                      )}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-600">
+                    {label}
+                    <StageBadge status={item.stages[key]} />
+                  </span>
                 </span>
               ))}
             </div>
@@ -480,6 +611,7 @@ export default function OrdersPage() {
     lookupOrderId,
     lookupRecord,
     lookupReconciled,
+    lookupModdo,
     lookupDiagnosis,
     lookupWarnings,
     lookupExpanded,
@@ -497,10 +629,77 @@ export default function OrdersPage() {
   const [editExternal, setEditExternal] = useState<string>("");
   const [orderModal, setOrderModal] = useState<ReconciledOrder | null>(null);
   const [lookupJsonOpen, setLookupJsonOpen] = useState(false);
+  const [traceTarget, setTraceTarget] = useState<{ orderId: string; banner: string } | null>(null);
+  const [moddoProbe, setModdoProbe] = useState<ModdoProbeState>(emptyModdoProbe);
+
+  useEffect(() => {
+    if (!data) {
+      setModdoProbe(emptyModdoProbe);
+      return;
+    }
+    if (!data.orders.length) {
+      setModdoProbe({ byOrder: {}, checked: 0, total: 0, done: true });
+      return;
+    }
+    let active = true;
+    const queue = data.orders.map((item) => ({ banner: item.order.bannerCode, orderId: item.order.orderId }));
+    setModdoProbe({ byOrder: {}, checked: 0, total: queue.length, done: false });
+    (async () => {
+      const byOrder: Record<string, OrderStageStatus> = {};
+      let checked = 0;
+      try {
+        for (let index = 0; index < queue.length; index += 20) {
+          if (!active) return;
+          const chunk = queue.slice(index, index + 20);
+          const response = await fetch("/api/hermes/orders/moddo-summary", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            cache: "no-store",
+            body: JSON.stringify({ orders: chunk }),
+          });
+          const json = (await response.json().catch(() => ({}))) as {
+            results?: Array<{ banner?: string; orderId?: string; status?: OrderStageStatus }>;
+          };
+          if (!active) return;
+          const returned = new Set<string>();
+          if (response.ok) {
+            for (const row of json.results ?? []) {
+              if (!row.banner || !row.orderId || !row.status) continue;
+              const key = moddoKey(row.banner, row.orderId);
+              byOrder[key] = row.status;
+              returned.add(key);
+            }
+          }
+          for (const order of chunk) {
+            const key = moddoKey(order.banner, order.orderId);
+            if (!returned.has(key)) byOrder[key] = "unavailable";
+          }
+          checked += chunk.length;
+          setModdoProbe({
+            byOrder: { ...byOrder },
+            checked,
+            total: queue.length,
+            done: checked >= queue.length,
+          });
+        }
+      } catch {
+        if (!active) return;
+        for (const order of queue) {
+          const key = moddoKey(order.banner, order.orderId);
+          if (!byOrder[key]) byOrder[key] = "unavailable";
+        }
+        setModdoProbe({ byOrder: { ...byOrder }, checked: queue.length, total: queue.length, done: true });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [data]);
 
   async function load() {
     const dates = eachDate(from, to);
     const total = dates.length * SLICES_PER_DAY;
+    setModdoProbe(emptyModdoProbe);
     setLoading(true);
     setLoadingLabel(`Tramo 1 de ${total}`);
     setOrders({ error: "" });
@@ -550,6 +749,7 @@ export default function OrdersPage() {
       lookupMessage: "",
       lookupRecord: null,
       lookupReconciled: null,
+      lookupModdo: null,
       lookupDiagnosis: null,
       lookupWarnings: [],
       lookupExpanded: true,
@@ -578,8 +778,10 @@ export default function OrdersPage() {
         (!diagnosisResponse || !diagnosisResponse.ok) && diagnosisJson?.error
           ? [`Diagnóstico automático: ${String(diagnosisJson.error)}`]
           : [];
+      const moddo = json.moddo as ModdoPresence | null;
       setOrders({
         lookupReconciled: json.reconciled as ReconciledOrder,
+        lookupModdo: moddo?.status ? moddo : null,
         lookupDiagnosis: diagnosisResponse?.ok ? (diagnosisJson as OrderDiagnosis) : null,
         lookupWarnings: [
           ...(Array.isArray(json.warnings) ? json.warnings : []),
@@ -592,6 +794,7 @@ export default function OrdersPage() {
         lookupError: value instanceof Error ? value.message : "Error al buscar el pedido.",
         lookupRecord: null,
         lookupReconciled: null,
+        lookupModdo: null,
         lookupDiagnosis: null,
         lookupWarnings: [],
       });
@@ -644,6 +847,10 @@ export default function OrdersPage() {
     return data.orders.filter((item) => {
       if (difference === "vtex_only") {
         if (!isVtexOnly(item)) return false;
+      } else if (difference === "moddo_present" || difference === "moddo_missing" || difference === "moddo_unavailable") {
+        const status = moddoProbe.byOrder[moddoKey(item.order.bannerCode, item.order.orderId)];
+        const expected = difference === "moddo_present" ? "present" : difference === "moddo_missing" ? "missing" : "unavailable";
+        if (status !== expected) return false;
       } else if (difference !== "all" && !item.differences.includes(difference as OrderDifference)) {
         return false;
       }
@@ -660,7 +867,7 @@ export default function OrdersPage() {
         .toLowerCase();
       return haystack.includes(query);
     });
-  }, [data, difference, tableQuery]);
+  }, [data, difference, moddoProbe.byOrder, tableQuery]);
 
   const totalFiltered = orders.length;
   const totalCohort = data?.orders.length ?? 0;
@@ -680,8 +887,17 @@ export default function OrdersPage() {
       counts[key] = data.orders.filter((item) => item.differences.includes(key)).length;
     }
     counts.vtex_only = data.orders.filter(isVtexOnly).length;
+    counts.moddo_present = 0;
+    counts.moddo_missing = 0;
+    counts.moddo_unavailable = 0;
+    for (const item of data.orders) {
+      const status = moddoProbe.byOrder[moddoKey(item.order.bannerCode, item.order.orderId)];
+      if (status === "present") counts.moddo_present += 1;
+      else if (status === "missing") counts.moddo_missing += 1;
+      else if (status === "unavailable") counts.moddo_unavailable += 1;
+    }
     return counts;
-  }, [data, totalCohort]);
+  }, [data, moddoProbe.byOrder, totalCohort]);
 
   function setDifferenceFilter(value: string) {
     setOrders({ difference: value, page: 1 });
@@ -776,6 +992,9 @@ export default function OrdersPage() {
           >
             <option value="all">Todas ({differenceCounts.all ?? 0})</option>
             <option value="vtex_only">Solo en VTEX ({differenceCounts.vtex_only ?? 0})</option>
+            <option value="moddo_present">Presente en MODDO ({differenceCounts.moddo_present ?? 0})</option>
+            <option value="moddo_missing">Faltante en MODDO ({differenceCounts.moddo_missing ?? 0})</option>
+            <option value="moddo_unavailable">Sin conexión MODDO ({differenceCounts.moddo_unavailable ?? 0})</option>
             <option value="missing_stage">Etapa faltante ({differenceCounts.missing_stage ?? 0})</option>
             <option value="no_stock">Sin stock ({differenceCounts.no_stock ?? 0})</option>
             <option value="amount">Monto ({differenceCounts.amount ?? 0})</option>
@@ -799,12 +1018,12 @@ export default function OrdersPage() {
           <div>
             <h3 className="text-sm font-black text-zinc-950">Pedido específico</h3>
             <p className="mt-1 text-xs text-zinc-500">
-              Contrasta VTEX → HERMES → SAT → Dynamics → EIT (mismas reglas que la lista). Si eres ADMIN puedes
-              cambiar <code>Status</code> en HermesDb.
+              Contrasta VTEX → MODDO en vivo → HERMES DB → SAT → Dynamics → EIT. La lista del día no consulta MODDO.
+              Si eres ADMIN puedes cambiar <code>Status</code> en HermesDb.
             </p>
           </div>
         </div>
-        <form onSubmit={lookupOrder} className="mt-3 grid gap-3 md:grid-cols-[1fr_auto]">
+        <form onSubmit={lookupOrder} className="mt-3 grid gap-3 md:grid-cols-[1fr_auto_auto]">
           <label className="text-xs font-bold text-zinc-500">
             Número de pedido
             <span className="relative mt-1 block">
@@ -824,6 +1043,7 @@ export default function OrdersPage() {
           >
             {lookupLoading ? "Conciliando…" : "Consultar pedido"}
           </button>
+          <button type="button" aria-haspopup="dialog" disabled={!lookupOrderId.trim() || banner === "ALL"} onClick={() => setTraceTarget({ orderId: lookupOrderId.trim(), banner })} className={`h-10 rounded-xl border border-emerald-800 bg-emerald-50 px-4 text-sm font-bold text-emerald-950 disabled:opacity-50 md:mt-5 ${TRACE_BUTTON_INTERACTION}`}>Trazabilidad Excel</button>
         </form>
 
         {lookupError && (
@@ -839,7 +1059,8 @@ export default function OrdersPage() {
 
         {(lookupReconciled || lookupRecord) && (
           <div className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50/80">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3">
+            <div className="border-b border-zinc-200 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-sm font-black text-zinc-950">
                   {lookupReconciled?.order.orderId ?? lookupRecord?.orderNumber}
@@ -853,6 +1074,7 @@ export default function OrdersPage() {
                 )}
               </div>
               <div className="flex flex-wrap gap-2">
+                <button type="button" aria-haspopup="dialog" onClick={() => setTraceTarget({ orderId: lookupReconciled?.order.orderId || lookupRecord?.orderNumber || lookupOrderId.trim(), banner: lookupReconciled?.order.bannerCode || banner })} className={`rounded-xl border border-emerald-800 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-950 ${TRACE_BUTTON_INTERACTION}`}>Trazabilidad Excel</button>
                 {lookupReconciled && (
                   <button
                     type="button"
@@ -871,21 +1093,16 @@ export default function OrdersPage() {
                   {lookupExpanded ? "Minimizar" : "Expandir"}
                 </button>
               </div>
+              </div>
+              {lookupReconciled && (
+                <div className="mt-3 overflow-x-auto">
+                  <StageRow item={lookupReconciled} moddo={lookupModdo?.status ?? null} />
+                </div>
+              )}
             </div>
 
             {lookupExpanded && (
               <>
-            {lookupReconciled && (
-              <div className="flex flex-wrap gap-3 px-4 py-3">
-                {stages.map(([key, label]) => (
-                  <div key={key} className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wide text-zinc-800">{label}</span>
-                    <StageBadge status={lookupReconciled.stages[key]} />
-                  </div>
-                ))}
-              </div>
-            )}
-
             {lookupWarnings.length > 0 && (
               <div className="mx-4 mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
                 {lookupWarnings.join(" · ")}
@@ -1012,8 +1229,12 @@ export default function OrdersPage() {
             Faltante.
           </li>
           <li>
+            <strong>MODDO</strong>: una consulta en vivo por pedido. Mientras la tarjeta dice «consultados X de Y», el
+            número todavía no está cerrado. El filtro puede quedar en Presente, Faltante o Sin conexión.
+          </li>
+          <li>
             <strong>HERMES DB</strong>: lectura de <code>HermesDb.dbo.moddo_orders</code> (persistido por el worker
-            HERMES/MODDO). No llama a MODDO en vivo.
+            HERMES/MODDO). No es la API MODDO en vivo.
           </li>
           <li>
             <strong>SAT</strong>: <code>Ges_EcoOrders</code> en Gestion. <strong>Dynamics</strong>:{" "}
@@ -1030,15 +1251,30 @@ export default function OrdersPage() {
 
       {data && (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-            {[...stages.map(([key, label]) => [label, data.totals[key]] as const), ["Diferencias", data.totals.differences] as const].map(
-              ([label, value]) => (
-                <div key={label} className="rounded-2xl border border-zinc-200 bg-white p-4">
-                  <p className="text-xs font-bold uppercase tracking-wide text-zinc-400">{label}</p>
-                  <p className="mt-2 text-3xl font-black tabular-nums text-zinc-950">{value}</p>
-                </div>
-              ),
-            )}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+            {(
+              [
+                { label: "VTEX", value: data.totals.vtex, hint: "" },
+                {
+                  label: "MODDO",
+                  value: moddoProbe.done
+                    ? Object.values(moddoProbe.byOrder).filter((status) => status === "present").length
+                    : "…",
+                  hint: moddoProbe.done || moddoProbe.total === 0 ? "" : `consultados ${moddoProbe.checked} de ${moddoProbe.total}`,
+                },
+                { label: "HERMES DB", value: data.totals.hermes, hint: "" },
+                { label: "SAT", value: data.totals.sat, hint: "" },
+                { label: "Dynamics", value: data.totals.dynamics, hint: "" },
+                { label: "EIT / tienda", value: data.totals.fulfillment, hint: "" },
+                { label: "Diferencias", value: data.totals.differences, hint: "" },
+              ] as const
+            ).map((card) => (
+              <div key={card.label} className="rounded-2xl border border-zinc-200 bg-white p-4">
+                <p className="text-xs font-bold uppercase tracking-wide text-zinc-400">{card.label}</p>
+                <p className="mt-2 text-3xl font-black tabular-nums text-zinc-950">{card.value}</p>
+                {card.hint ? <p className="mt-1 text-xs font-semibold text-zinc-500">{card.hint}</p> : null}
+              </div>
+            ))}
           </div>
 
           {data.warnings.length > 0 && (
@@ -1135,11 +1371,22 @@ export default function OrdersPage() {
                   <tr>
                     <th className="px-4 py-3 text-white">Pedido</th>
                     <th className="px-4 py-3">Creación</th>
-                    {stages.map(([, label]) => (
-                      <th key={label} className="px-3 py-3">
-                        {label}
-                      </th>
-                    ))}
+                    {stages.flatMap(([key, label]) =>
+                      key === "hermes"
+                        ? [
+                            <th key="moddo" className="px-3 py-3">
+                              MODDO
+                            </th>,
+                            <th key={label} className="px-3 py-3">
+                              {label}
+                            </th>,
+                          ]
+                        : [
+                            <th key={label} className="px-3 py-3">
+                              {label}
+                            </th>,
+                          ],
+                    )}
                     <th className="px-4 py-3">Diferencias</th>
                   </tr>
                 </thead>
@@ -1148,7 +1395,10 @@ export default function OrdersPage() {
                     <FragmentRow
                       key={`${item.order.bannerCode}-${item.order.orderId}`}
                       item={item}
+                      moddo={moddoProbe.byOrder[moddoKey(item.order.bannerCode, item.order.orderId)] ?? null}
+                      moddoWaiting={!moddoProbe.byOrder[moddoKey(item.order.bannerCode, item.order.orderId)] && !moddoProbe.done}
                       onOpen={() => setOrderModal(item)}
+                      onTrace={() => setTraceTarget({ orderId: item.order.orderId, banner: item.order.bannerCode })}
                     />
                   ))}
                 </tbody>
@@ -1191,9 +1441,26 @@ export default function OrdersPage() {
         </>
       )}
 
-      {orderModal && <OrderJsonPopup item={orderModal} onClose={() => setOrderModal(null)} />}
+      {traceTarget && <OrderTraceModal key={`${traceTarget.banner}|${traceTarget.orderId}`} orderId={traceTarget.orderId} banner={traceTarget.banner} onClose={() => setTraceTarget(null)} />}
+      {orderModal && (
+        <OrderJsonPopup
+          item={orderModal}
+          moddo={moddoProbe.byOrder[moddoKey(orderModal.order.bannerCode, orderModal.order.orderId)] ?? (moddoProbe.done ? "unavailable" : null)}
+          waiting={!moddoProbe.byOrder[moddoKey(orderModal.order.bannerCode, orderModal.order.orderId)] && !moddoProbe.done}
+          onClose={() => setOrderModal(null)}
+        />
+      )}
       {lookupJsonOpen && lookupReconciled && (
-        <OrderJsonPopup item={lookupReconciled} onClose={() => setLookupJsonOpen(false)} />
+        <OrderJsonPopup
+          item={lookupReconciled}
+          moddo={
+            moddoProbe.byOrder[moddoKey(lookupReconciled.order.bannerCode, lookupReconciled.order.orderId)] ??
+            lookupModdo?.status ??
+            null
+          }
+          waiting={false}
+          onClose={() => setLookupJsonOpen(false)}
+        />
       )}
       {lookupJsonOpen && !lookupReconciled && lookupRecord?.rawJson != null && (
         <JsonModal
@@ -1209,10 +1476,16 @@ export default function OrdersPage() {
 
 function FragmentRow({
   item,
+  moddo,
+  moddoWaiting,
   onOpen,
+  onTrace,
 }: {
   item: ReconciledOrder;
+  moddo: OrderStageStatus | null;
+  moddoWaiting: boolean;
   onOpen: () => void;
+  onTrace: () => void;
 }) {
   return (
     <tr className="cursor-pointer hover:bg-zinc-50" onClick={onOpen}>
@@ -1223,15 +1496,29 @@ function FragmentRow({
         </div>
         <span className="text-xs text-zinc-400">{item.order.bannerCode}</span>
         <p className="mt-1 text-[11px] font-semibold text-emerald-700">Ver JSON en popup</p>
+        <button type="button" aria-haspopup="dialog" onClick={event => { event.stopPropagation(); onTrace(); }} className={`mt-2 rounded-lg border border-emerald-700 bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-950 ${TRACE_BUTTON_INTERACTION}`}>Trazabilidad Excel</button>
       </td>
       <td className="whitespace-nowrap px-4 py-4 text-zinc-600">
         {new Date(item.order.createdAt).toLocaleString("es-CL")}
       </td>
-      {stages.map(([key]) => (
-        <td key={key} className="px-3 py-4">
-          <StageBadge status={item.stages[key]} />
-        </td>
-      ))}
+      {stages.flatMap(([key]) => {
+        const cell = (
+          <td key={key} className="px-3 py-4">
+            <StageBadge status={item.stages[key]} />
+          </td>
+        );
+        if (key !== "hermes") return [cell];
+        return [
+          <td key="moddo" className="px-3 py-4">
+            {moddoWaiting && !moddo ? (
+              <span className="text-[11px] font-bold text-zinc-500">…</span>
+            ) : (
+              <StageBadge status={moddo ?? "unavailable"} help="Consulta en vivo a MODDO." />
+            )}
+          </td>,
+          cell,
+        ];
+      })}
       <td className="px-4 py-4 text-xs font-semibold text-rose-700">
         {item.differences.length
           ? item.differences.map((diff) => differenceLabel[diff] ?? diff).join(", ")

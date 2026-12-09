@@ -125,3 +125,42 @@ export function isExcludedVtexAuditStatus(status: string | null | undefined) {
     value.includes("waiting-for-payment")
   );
 }
+
+function looksLikeModdoOrder(value: unknown) {
+  const row = asRecord(value);
+  if (!Object.keys(row).length) return false;
+  if ("error" in row && Object.keys(row).length <= 2) return false;
+  return Boolean(
+    textValue(pick(row, "orderNumber", "originalOrderNumber", "generalOrderNumber", "numeroPedido")) ||
+      Array.isArray(row.lines) ||
+      Array.isArray(row.items),
+  );
+}
+
+function unwrapModdoPayload(payload: unknown): unknown[] {
+  if (payload == null || payload === "") return [];
+  if (Array.isArray(payload)) return payload;
+  if (looksLikeModdoOrder(payload)) return [payload];
+  const nested = pick(asRecord(payload), "orders", "data", "result");
+  if (Array.isArray(nested)) return nested;
+  if (nested && typeof nested === "object") return [nested];
+  return [payload];
+}
+
+function moddoSiteMatches(row: AnyRecord, idSite: string) {
+  const sites = [row.idSite, row.idSiteOriginal]
+    .map((value) => (value == null ? "" : String(value).trim()))
+    .filter(Boolean);
+  if (!sites.length || !idSite) return true;
+  return sites.includes(idSite);
+}
+
+/** Elige el pedido MODDO del banner. Un objeto ya filtrado por idSite se acepta aunque traiga el id del hub. */
+export function pickModdoLiveOrder(payload: unknown, idSite: string): unknown | null {
+  const items = unwrapModdoPayload(payload).filter(looksLikeModdoOrder);
+  if (!items.length) return null;
+  const matched = items.find((item) => moddoSiteMatches(asRecord(item), idSite));
+  if (matched) return matched;
+  if (!Array.isArray(payload) && items.length === 1) return items[0];
+  return null;
+}

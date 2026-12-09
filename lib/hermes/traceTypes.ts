@@ -1,0 +1,56 @@
+export type TraceSource = "MODDO" | "VTEX";
+export const TRACE_SUMMARY_HEADERS = ["Producto", "Stock EIT / MODDO", "Stock Hermes", "Stock VTEX", "Actualización VTEX", "Actualización Hermes", "Registro boleta", "Envío EIT", "Ticket / guía"];
+export type DeliveryGuide = { number: string; courier: string | null };
+export type StockEvent = {
+  source: TraceSource;
+  at: string;
+  ean: string;
+  warehouse: string;
+  stock: number | null;
+  stockBefore: number | null;
+  unlimited: boolean;
+  kind: string;
+};
+export type TraceStatus = "available" | "missing" | "unavailable";
+export type StockSnapshot = { status: TraceStatus; event: StockEvent | null; message: string | null };
+export type EitStockCapture = { stock: number; at: string; backedUpAt: string | null; warehouse: string; owner: string };
+export type TraceStockDisplay = { value: number | string | null; at: string | null; label: string; detail: string };
+export type EitTrace = {
+  ticket: string | null;
+  sentAt: string | null;
+  status: TraceStatus;
+  state: string | null;
+  store: string | null;
+  message: string | null;
+};
+export type TraceLine = {
+  sku: string;
+  vtexRef: string | null;
+  ean: string | null;
+  quantity: number;
+  preparationStore: string | null;
+  moddoWarehouse: string | null;
+  vtexWarehouse: string | null;
+  moddo: StockSnapshot;
+  moddoSync: StockSnapshot;
+  eitStock: EitStockCapture | null;
+  vtex: StockSnapshot;
+  sent: { stock: number; at: string; httpStatus: number } | null;
+  sentStatus: TraceStatus;
+  events: StockEvent[];
+};
+export type OrderTrace = {
+  generatedAt: string;
+  banner: string;
+  requestedId: string;
+  erpOrderId: string | null;
+  moddoOrderId: string | null;
+  vtexOrderId: string | null;
+  referenceAt: string | null;
+  referenceSource: "VTEX" | "MODDO" | null;
+  invoice: { number: string | null; registeredAt: string | null };
+  eit: EitTrace;
+  delivery: { guides: DeliveryGuide[]; destinationStore: string | null };
+  lines: TraceLine[];
+  warnings: string[];
+};

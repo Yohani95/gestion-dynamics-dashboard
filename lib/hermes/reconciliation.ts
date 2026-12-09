@@ -5,18 +5,21 @@ import {
   getDynamicsOrder,
   getFulfillmentOrder,
   getHermesOrder,
+  getModdoOrderLive,
   getSatOrder,
   getVtexOrder,
   listVtexOrders,
   SourceUnavailableError,
 } from "./providers";
 import { isBuiltinSqlSource, loadGestionStagesBatch } from "./gestionStages";
-import { hasNoStockSignal, isExcludedVtexAuditStatus, sameLines } from "./normalization";
+import { hasNoStockSignal, isExcludedVtexAuditStatus, pickModdoLiveOrder, sameLines } from "./normalization";
 import type {
   HermesBannerConfig,
+  ModdoPresence,
   NormalizedOrder,
   OrderDifference,
   OrderStage,
+  OrderStageStatus,
   ReconciledOrder,
   ReconciliationResponse,
 } from "./types";
@@ -328,6 +331,42 @@ export async function reconcileOrders(
   };
 }
 
+const MODDO_PROBE_MS = 8_000;
+
+/** Una sola consulta en vivo por id. No recorre ids alternativos. */
+export async function probeModdoStatus(banner: string, orderId: string): Promise<OrderStageStatus> {
+  const config = getBannerConfig(banner);
+  if (!config || !orderId.trim()) return "unavailable";
+  try {
+    const picked = pickModdoLiveOrder(
+      await getModdoOrderLive(config, orderId.trim(), AbortSignal.timeout(MODDO_PROBE_MS)),
+      config.idSite,
+    );
+    return picked ? "present" : "missing";
+  } catch {
+    return "unavailable";
+  }
+}
+
+export async function probeModdoOrders(
+  orders: Array<{ banner: string; orderId: string }>,
+): Promise<Array<{ banner: string; orderId: string; status: OrderStageStatus }>> {
+  return mapPool(orders.slice(0, 25), 5, async (order) => ({
+    banner: order.banner,
+    orderId: order.orderId,
+    status: await probeModdoStatus(order.banner, order.orderId),
+  }));
+}
+
+export async function checkOrderInModdo(bannerCode: string, orderId: string): Promise<ModdoPresence> {
+  return { status: await probeModdoStatus(bannerCode, orderId), order: null };
+}
+
+function flagMissingModdo(reconciled: ReconciledOrder, status: OrderStageStatus): ReconciledOrder {
+  if (status !== "missing" || reconciled.differences.includes("missing_stage")) return reconciled;
+  return { ...reconciled, differences: [...reconciled.differences, "missing_stage"] };
+}
+
 /** Conciliación de un pedido puntual (misma lógica que la cohorte, incl. no_stock). */
 export async function reconcileOrderById(
   bannerCode: string,
@@ -335,6 +374,7 @@ export async function reconcileOrderById(
 ): Promise<{
   hermesDb: HermesOrderRecord | null;
   reconciled: ReconciledOrder;
+  moddo: ModdoPresence;
   warnings: string[];
 }> {
   const config = getBannerConfig(bannerCode);
@@ -368,8 +408,16 @@ export async function reconcileOrderById(
   }
 
   if (vtex) {
-    const reconciled = await reconcileOne(vtex, warnings);
-    return { hermesDb, reconciled, warnings: [...warnings] };
+    const [reconciled, moddo] = await Promise.all([
+      reconcileOne(vtex, warnings),
+      checkOrderInModdo(config.bannerCode, vtex.orderId || orderId),
+    ]);
+    return {
+      hermesDb,
+      reconciled: flagMissingModdo(reconciled, moddo.status),
+      moddo,
+      warnings: [...warnings],
+    };
   }
 
   let hermesOrder: NormalizedOrder | null = null;
@@ -409,10 +457,13 @@ export async function reconcileOrderById(
   }
 
   const differences = new Set<OrderDifference>();
-  const lookups = await Promise.allSettled([
-    getSatOrder(config, hermesOrder.orderId),
-    getDynamicsOrder(config, hermesOrder.orderId),
-    getFulfillmentOrder(config, hermesOrder.orderId),
+  const [lookups, moddo] = await Promise.all([
+    Promise.allSettled([
+      getSatOrder(config, hermesOrder.orderId),
+      getDynamicsOrder(config, hermesOrder.orderId),
+      getFulfillmentOrder(config, hermesOrder.orderId),
+    ]),
+    checkOrderInModdo(config.bannerCode, hermesOrder.orderId || orderId),
   ]);
   (["sat", "dynamics", "fulfillment"] as const).forEach((stage, index) => {
     const result = lookups[index];
@@ -431,12 +482,16 @@ export async function reconcileOrderById(
 
   return {
     hermesDb,
-    reconciled: {
-      order: hermesOrder,
-      stages,
-      differences: [...differences],
-      sources,
-    },
+    reconciled: flagMissingModdo(
+      {
+        order: hermesOrder,
+        stages,
+        differences: [...differences],
+        sources,
+      },
+      moddo.status,
+    ),
+    moddo,
     warnings: [...warnings],
   };
 }
